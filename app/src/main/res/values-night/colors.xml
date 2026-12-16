@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- OnePlus True OLED Dark Palette -->
+    <color name="neo_primary">#FF3B53</color>
+    <color name="neo_on_primary">#FFFFFF</color>
+    <color name="neo_primary_container">#4C0A15</color>
+    <color name="neo_on_primary_container">#FFD6DC</color>
+    <color name="neo_secondary">#3B82F6</color>
+
+    <color name="neo_surface">#000000</color>
+    <color name="neo_surface_card">#16181D</color>
+    <color name="neo_surface_variant">#23262E</color>
+    <color name="neo_on_surface">#F5F6F8</color>
+    <color name="neo_on_surface_muted">#9CA3AF</color>
+    <color name="neo_divider">#262932</color>
+
+    <color name="neo_danger">#FB7185</color>
+    <color name="neo_success">#34D399</color>
+    <color name="neo_warning">#FBBF24</color>
+    <color name="neo_incognito_bg">#12101A</color>
+    <color name="neo_incognito_pill">#242033</color>
+</resources>

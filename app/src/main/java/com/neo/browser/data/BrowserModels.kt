@@ -1,0 +1,88 @@
+package com.neo.browser.data
+
+import java.util.UUID
+
+enum class SearchEngine(
+    val id: String,
+    val displayName: String,
+    val searchUrlTemplate: String,
+    val shortLabel: String
+) {
+    BAIDU("baidu", "百度", "https://www.baidu.com/s?wd=%s", "百"),
+    BING("bing", "必应", "https://cn.bing.com/search?q=%s", "必"),
+    GOOGLE("google", "Google", "https://www.google.com/search?q=%s", "G"),
+    SOGOU("sogou", "搜狗", "https://wap.sogou.com/web/searchList.jsp?keyword=%s", "搜"),
+    DUCKDUCKGO("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q=%s", "D");
+
+    companion object {
+        fun fromId(id: String?): SearchEngine =
+            entries.firstOrNull { it.id == id } ?: BING
+    }
+}
+
+enum class UserAgentPreset(
+    val id: String,
+    val displayName: String,
+    val userAgent: String?
+) {
+    ANDROID("android", "默认手机 (Android)", null),
+    DESKTOP(
+        "desktop",
+        "桌面版 (Windows Chrome)",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    ),
+    IPHONE(
+        "iphone",
+        "iPhone (Safari)",
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+    ),
+    FIREFOX_ANDROID(
+        "firefox_android",
+        "Firefox Android",
+        "Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0"
+    );
+
+    companion object {
+        fun fromId(id: String?): UserAgentPreset =
+            entries.firstOrNull { it.id == id } ?: ANDROID
+    }
+}
+
+data class BookmarkItem(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val url: String,
+    val folder: String = "默认书签",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+data class HistoryItem(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val url: String,
+    val visitedAt: Long = System.currentTimeMillis()
+)
+
+data class SpeedDialItem(
+    val id: String = UUID.randomUUID().toString(),
+    val title: String,
+    val url: String,
+    val badgeText: String,
+    val colorHex: String
+)
+
+data class BrowserSettings(
+    val searchEngineId: String = SearchEngine.BING.id,
+    val userAgentPresetId: String = UserAgentPreset.ANDROID.id,
+    val adBlockEnabled: Boolean = true,
+    val forceDarkWeb: Boolean = false,
+    val blockImages: Boolean = false,
+    val autoHideToolbar: Boolean = false,
+    val edgeSwipeNavigation: Boolean = true,
+    val textZoomPercent: Int = 100,
+    val wifiOnlyDownload: Boolean = false,
+    val defaultDownloadThreads: Int = 4,
+    val homepageShowSpeedDial: Boolean = true,
+    val restoreTabsOnStart: Boolean = true,
+    val javaScriptEnabled: Boolean = true
+)

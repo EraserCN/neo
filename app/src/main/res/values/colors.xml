@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- OnePlus / OxygenOS / ColorOS Light Aquamorphic Palette -->
+    <color name="neo_primary">#EB0028</color>
+    <color name="neo_on_primary">#FFFFFF</color>
+    <color name="neo_primary_container">#FFE4E8</color>
+    <color name="neo_on_primary_container">#8A0016</color>
+    <color name="neo_secondary">#1677FF</color>
+
+    <color name="neo_surface">#F5F6F8</color>
+    <color name="neo_surface_card">#FFFFFF</color>
+    <color name="neo_surface_variant">#ECEEF2</color>
+    <color name="neo_on_surface">#14161A</color>
+    <color name="neo_on_surface_muted">#6B7280</color>
+    <color name="neo_divider">#E5E7EB</color>
+
+    <color name="neo_danger">#E11D48</color>
+    <color name="neo_success">#16A34A</color>
+    <color name="neo_warning">#D97706</color>
+    <color name="neo_incognito_bg">#1C1B24</color>
+    <color name="neo_incognito_pill">#2C2A38</color>
+</resources>

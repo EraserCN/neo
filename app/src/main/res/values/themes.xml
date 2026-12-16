@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.NeoBrowser" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/neo_primary</item>
+        <item name="colorOnPrimary">@color/neo_on_primary</item>
+        <item name="colorPrimaryContainer">@color/neo_primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/neo_on_primary_container</item>
+        <item name="colorSecondary">@color/neo_secondary</item>
+        <item name="android:colorBackground">@color/neo_surface</item>
+        <item name="colorSurface">@color/neo_surface_card</item>
+        <item name="colorSurfaceVariant">@color/neo_surface_variant</item>
+        <item name="colorOnSurface">@color/neo_on_surface</item>
+        <item name="colorOnSurfaceVariant">@color/neo_on_surface_muted</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <style name="NeoBottomSheetDialog" parent="ThemeOverlay.Material3.BottomSheetDialog">
+        <item name="bottomSheetStyle">@style/NeoBottomSheetStyle</item>
+    </style>
+
+    <style name="NeoBottomSheetStyle" parent="Widget.Material3.BottomSheet.Modal">
+        <item name="backgroundTint">@color/neo_surface</item>
+        <item name="shapeAppearanceOverlay">@style/NeoSheetShape</item>
+    </style>
+
+    <style name="NeoSheetShape">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSizeTopLeft">28dp</item>
+        <item name="cornerSizeTopRight">28dp</item>
+        <item name="cornerSizeBottomLeft">0dp</item>
+        <item name="cornerSizeBottomRight">0dp</item>
+    </style>
+</resources>
