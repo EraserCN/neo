@@ -97,6 +97,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     private var pendingAmoName: String? = null
     private var suggestJob: kotlinx.coroutines.Job? = null
     private var isBottomBarHidden = false
+    private lateinit var backCallback: OnBackPressedCallback
 
     private val speedDialAdapter = SpeedDialAdapter()
     private val suggestionAdapter = SuggestionAdapter()
@@ -421,6 +422,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         binding.bottomBar.visibility = View.GONE
         binding.searchOverlay.visibility = View.VISIBLE
         binding.searchOverlay.bringToFront()
+        updateBackCallbackState()
 
         // Sync engine selection
         val curEngineId = app.browserRepository.settings.value.searchEngineId
@@ -448,6 +450,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         imm.hideSoftInputFromWindow(binding.etSearchInput.windowToken, 0)
         binding.searchOverlay.visibility = View.GONE
         binding.bottomBar.visibility = View.VISIBLE
+        updateBackCallbackState()
     }
 
     private fun checkClipboardPrompt() {
@@ -601,6 +604,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         binding.btnFindClose.setOnClickListener {
             currentTab()?.webView?.clearMatches()
             binding.findInPageBar.visibility = View.GONE
+            updateBackCallbackState()
         }
     }
 
@@ -616,8 +620,27 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     }
 
     private fun setupBackHandler() {
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+        backCallback = object : OnBackPressedCallback(false) {
+            override fun handleOnBackProgressed(backEvent: androidx.activity.BackEventCompat) {
+                val p = backEvent.progress
+                if (binding.searchOverlay.visibility == View.VISIBLE) {
+                    val s = 1f - 0.05f * p
+                    binding.searchOverlay.scaleX = s
+                    binding.searchOverlay.scaleY = s
+                    binding.searchOverlay.alpha = 1f - 0.2f * p
+                } else {
+                    val s = 1f - 0.04f * p
+                    binding.contentArea.scaleX = s
+                    binding.contentArea.scaleY = s
+                }
+            }
+
+            override fun handleOnBackCancelled() {
+                resetPredictiveBackTransform()
+            }
+
             override fun handleOnBackPressed() {
+                resetPredictiveBackTransform()
                 if (customView != null) {
                     onHideCustomView()
                     return
@@ -639,9 +662,29 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     closeTab(tab.id)
                     return
                 }
-                finish()
             }
-        })
+        }
+        onBackPressedDispatcher.addCallback(this, backCallback)
+        updateBackCallbackState()
+    }
+
+    private fun resetPredictiveBackTransform() {
+        binding.searchOverlay.scaleX = 1f
+        binding.searchOverlay.scaleY = 1f
+        binding.searchOverlay.alpha = 1f
+        binding.contentArea.scaleX = 1f
+        binding.contentArea.scaleY = 1f
+    }
+
+    private fun updateBackCallbackState() {
+        if (!::backCallback.isInitialized) return
+        val tab = currentTab()
+        val canHandleInApp = customView != null ||
+            binding.searchOverlay.visibility == View.VISIBLE ||
+            binding.findInPageBar.visibility == View.VISIBLE ||
+            (tab != null && (!tab.isHome || tab.canGoBack)) ||
+            tabs.size > 1
+        backCallback.isEnabled = canHandleInApp
     }
 
     private fun observeRepositories() {
@@ -800,6 +843,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         binding.tvStartIncognitoBadge.visibility = if (tab.isIncognito) View.VISIBLE else View.GONE
         binding.tvStartAdCount.text = "已拦截 $blockedAdsCount 次广告"
         binding.btnBack.alpha = if (!tab.isHome || tab.canGoBack) 1.0f else 0.45f
+        updateBackCallbackState()
     }
 
     private fun updateTabBadge() {
@@ -1109,6 +1153,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 if (tab != null && !tab.isHome) {
                     binding.findInPageBar.visibility = View.VISIBLE
                     binding.etFindQuery.requestFocus()
+                    updateBackCallbackState()
                 }
             },
             MenuEntry("分享链接", R.drawable.ic_share) {
@@ -1573,6 +1618,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         customViewCallback = callback
         binding.fullscreenContainer.addView(view)
         binding.fullscreenContainer.visibility = View.VISIBLE
+        updateBackCallbackState()
     }
 
     override fun onHideCustomView() {
@@ -1581,6 +1627,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         customViewCallback?.onCustomViewHidden()
         customViewCallback = null
         binding.fullscreenContainer.visibility = View.GONE
+        updateBackCallbackState()
     }
 
     override fun onJsAlert(message: String, result: JsResult) {
