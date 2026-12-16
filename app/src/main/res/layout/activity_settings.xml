@@ -325,9 +325,10 @@
                         android:textSize="15sp" />
 
                     <TextView
+                        android:id="@+id/tvSettingsVersion"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="v1.0.0  ›"
+                        android:text="v1.0.1  ›"
                         android:textColor="@color/neo_on_surface_muted"
                         android:textSize="13sp" />
                 </LinearLayout>

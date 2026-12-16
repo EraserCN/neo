@@ -119,6 +119,13 @@ class SettingsActivity : AppCompatActivity() {
                 .show()
         }
 
+        val verName = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0.1"
+        } catch (_: Exception) {
+            "1.0.1"
+        }
+        binding.tvSettingsVersion.text = "v$verName  ›"
+
         binding.rowAbout.setOnClickListener {
             startActivity(Intent(this, AboutActivity::class.java))
         }
