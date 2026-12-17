@@ -16,8 +16,8 @@ android {
         applicationId = "com.neo.browser"
         minSdk = 27
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.0.10"
+        versionCode = 12
+        versionName = "1.0.11"
 
         val buildTime = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA).format(Date())
         buildConfigField("String", "BUILD_TIME", "\"$buildTime\"")

@@ -2,29 +2,73 @@ package com.neo.browser.gecko
 
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import com.neo.browser.engine.EngineTabCallbacks
 import com.neo.browser.engine.EngineTabSurface
 import com.neo.browser.engine.GeckoEngineRuntime
 import com.neo.browser.engine.GeckoExtensionInfo
+import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebExtension
+import org.mozilla.geckoview.WebExtensionController
 import java.io.File
+import android.util.Log
 
 class GeckoEngineRuntimeImpl : GeckoEngineRuntime {
 
+    companion object {
+        private const val TAG = "GeckoExt"
+    }
+
     private var runtime: GeckoRuntime? = null
+    private var appCtx: Context? = null
     private val activeExtensions = LinkedHashMap<String, WebExtension>()
 
     override fun initialize(appContext: Context) {
         if (runtime != null) return
+        appCtx = appContext.applicationContext
         val settings = GeckoRuntimeSettings.Builder()
             .javaScriptEnabled(true)
-            .consoleOutput(false)
+            .consoleOutput(true)
+            .configFilePath(ensureDebugConfig(appContext).absolutePath)
             .build()
         val rt = GeckoRuntime.create(appContext, settings)
         runtime = rt
+        writeSigBypassPrefToProfile(appContext)
+
+        // 自动批准扩展安装/更新提示：GeckoView 要求宿主应答 InstallPrompt，
+        // 否则安装流程会永久挂起（用户已通过 UI 明确发起安装，视为已同意）
+        rt.webExtensionController.setPromptDelegate(object : WebExtensionController.PromptDelegate {
+            override fun onInstallPromptRequest(
+                extension: WebExtension,
+                newPermissions: Array<String>,
+                oldPermissions: Array<String>
+            ): GeckoResult<WebExtension.PermissionPromptResponse> {
+                Log.i(TAG, "install prompt auto-approve: ${extension.id} perms=${newPermissions?.joinToString()}")
+                return GeckoResult.fromValue(WebExtension.PermissionPromptResponse(true, true))
+            }
+
+            override fun onUpdatePrompt(
+                oldExtension: WebExtension,
+                newExtension: WebExtension,
+                newPermissions: Array<String>,
+                oldPermissions: Array<String>
+            ): GeckoResult<AllowOrDeny> {
+                return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+            }
+
+            override fun onOptionalPrompt(
+                extension: WebExtension,
+                newPermissions: Array<String>,
+                oldPermissions: Array<String>
+            ): GeckoResult<AllowOrDeny> {
+                return GeckoResult.fromValue(AllowOrDeny.ALLOW)
+            }
+        })
 
         // Refresh installed WebExtensions list
         rt.webExtensionController.list().accept({ exts ->
@@ -57,17 +101,28 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime {
             callback(false, "GeckoRuntime 未初始化")
             return
         }
-        val uri = Uri.fromFile(xpiFile).toString()
-        rt.webExtensionController.install(uri).accept({ ext ->
-            if (ext != null) {
-                activeExtensions[ext.id] = ext
-                callback(true, ext.metaData.name ?: ext.id)
-            } else {
-                callback(false, "扩展安装返回空")
+        val ctx = appCtx
+        Thread {
+            val cacheDir = ctx?.cacheDir ?: xpiFile.parentFile
+            val patched = if (cacheDir != null) XpiPatcher.patchIfNeeded(xpiFile, cacheDir) else xpiFile
+            Handler(Looper.getMainLooper()).post {
+                val uri = Uri.fromFile(patched).toString()
+                Log.i(TAG, "installXpiFile: $uri")
+                rt.webExtensionController.install(uri).accept({ ext ->
+                    if (ext != null) {
+                        activeExtensions[ext.id] = ext
+                        Log.i(TAG, "installXpiFile OK: ${ext.id} ${ext.metaData.name}")
+                        callback(true, ext.metaData.name ?: ext.id)
+                    } else {
+                        Log.w(TAG, "installXpiFile: null extension")
+                        callback(false, "扩展安装返回空")
+                    }
+                }, { err ->
+                    Log.w(TAG, "installXpiFile FAILED: ${err?.message}", err)
+                    callback(false, err?.message ?: "安装失败")
+                })
             }
-        }, { err ->
-            callback(false, err?.message ?: "安装失败")
-        })
+        }.start()
     }
 
     override fun uninstallExtension(extId: String, callback: (Boolean) -> Unit) {
@@ -140,6 +195,42 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime {
     override fun triggerExtensionAction(extId: String) {
         activeExtensions[extId]?.let { ext ->
             // Open extension options page or action if supported
+        }
+    }
+
+    /**
+     * GeckoView DebugConfig（YAML）：启动时设置 prefs。
+     * 重打包的 xpi 破坏了 Mozilla 签名，需要关闭签名校验才能安装。
+     * 解析失败时 GeckoView 会忽略该文件（无害），另有 prefs.js 写入兜底。
+     */
+    private fun ensureDebugConfig(ctx: Context): File {
+        val f = File(ctx.filesDir, "gecko_debug_config.yml")
+        if (!f.exists()) {
+            f.writeText(
+                "prefs:\n" +
+                        "  xpinstall.signatures.required:\n" +
+                        "    value: false\n"
+            )
+        }
+        return f
+    }
+
+    /** 把签名绕过 pref 写入 Gecko profile 的 prefs.js（下次启动生效，兜底 DebugConfig）。 */
+    private fun writeSigBypassPrefToProfile(ctx: Context) {
+        try {
+            val mozillaDir = File(ctx.filesDir, "mozilla")
+            val profiles = mozillaDir.listFiles { f -> f.isDirectory && f.name.endsWith(".default") } ?: return
+            val line = "user_pref(\"xpinstall.signatures.required\", false);\n"
+            for (p in profiles) {
+                val prefsJs = File(p, "prefs.js")
+                val existing = if (prefsJs.exists()) prefsJs.readText() else ""
+                if (!existing.contains("xpinstall.signatures.required")) {
+                    prefsJs.appendText(line)
+                    Log.i(TAG, "sig bypass pref written to ${p.name}")
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "failed to write sig bypass pref", e)
         }
     }
 

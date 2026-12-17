@@ -17,6 +17,7 @@ object GeckoPluginLoader {
     private const val PREFS_NAME = "neo_engine_prefs"
     private const val KEY_PREFERRED_ENGINE = "preferred_engine"
     private const val KEY_PLUGIN_URL = "gecko_plugin_download_url"
+    private const val KEY_PLUGIN_UPDATE_PROMPTED = "gecko_plugin_update_prompted_code"
     const val DEFAULT_PLUGIN_DOWNLOAD_URL =
         "https://github.com/EraserCN/neo/releases/latest/download/neo-gecko-engine.apk"
 
@@ -76,6 +77,57 @@ object GeckoPluginLoader {
         } catch (_: Exception) {
             null
         }
+    }
+
+    /** 已安装 Gecko 插件的 versionCode（未安装返回 0）。 */
+    fun getPluginVersionCode(context: Context): Int {
+        return try {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(PLUGIN_PACKAGE, 0).versionCode
+        } catch (_: Exception) {
+            0
+        }
+    }
+
+    private fun currentAppVersionCode(context: Context): Int {
+        return try {
+            val pi = context.packageManager.getPackageInfo(context.packageName, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) pi.longVersionCode.toInt() else {
+                @Suppress("DEPRECATION")
+                pi.versionCode
+            }
+        } catch (_: Exception) {
+            0
+        }
+    }
+
+    /**
+     * Gecko 插件是否已安装但落后于当前应用版本。
+     * 约定：插件与主应用同版本发布（plugin versionCode == app versionCode），
+     * 因此插件 versionCode 低于应用 versionCode 即说明插件来自旧版本、缺少新内核特性。
+     */
+    fun isPluginOutdated(context: Context): Boolean {
+        if (getPreferredEngine(context) != EngineType.GECKO) return false
+        if (!isPluginInstalled(context)) return false
+        val appCode = currentAppVersionCode(context)
+        if (appCode <= 0) return false
+        return getPluginVersionCode(context) < appCode
+    }
+
+    /** 是否已就当前应用版本提示过插件更新（避免重复弹窗）。 */
+    fun wasPluginUpdatePrompted(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val appCode = currentAppVersionCode(context)
+        return appCode > 0 && prefs.getInt(KEY_PLUGIN_UPDATE_PROMPTED, 0) >= appCode
+    }
+
+    fun markPluginUpdatePrompted(context: Context) {
+        val appCode = currentAppVersionCode(context)
+        if (appCode <= 0) return
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_PLUGIN_UPDATE_PROMPTED, appCode)
+            .apply()
     }
 
     fun injectPluginIfNeeded(baseContext: Context) {

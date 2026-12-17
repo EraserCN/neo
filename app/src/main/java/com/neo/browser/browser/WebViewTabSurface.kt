@@ -265,6 +265,15 @@ class WebViewTabSurface(
                     return AdBlocker.emptyResponse()
                 }
 
+                // 扩展 webRequest 阻塞拦截（AdGuard 等）：有活跃监听器时同步询问扩展
+                if (extensionManager.hasActiveWebRequestListeners()) {
+                    val referer = request.requestHeaders?.get("Referer")
+                    if (extensionManager.queryWebRequestBlock(url, request.isForMainFrame, tabId, request.method.uppercase(), referer)) {
+                        callbacks.onBlockedAdIncrement()
+                        return AdBlocker.emptyResponse()
+                    }
+                }
+
                 if (currentSettings.adBlockEnabled && !request.isForMainFrame && AdBlocker.isAdUrl(url)) {
                     callbacks.onBlockedAdIncrement()
                     return AdBlocker.emptyResponse()
@@ -507,8 +516,31 @@ class WebViewTabSurface(
                     "for(var i=0;i<els.length;i++){var e=els[i];if(!e.paused&&e.duration>0){m=e;break}}" +
                     "if(!m){for(var j=0;j<els.length;j++){var e2=els[j];if(e2.src||e2.currentSrc){m=e2;break}}}" +
                     "if(!m)return null;" +
-                    "return JSON.stringify({p:!m.paused,d:m.duration||0,c:m.currentTime||0});" +
+                    "return JSON.stringify({p:!m.paused,d:m.duration||0,c:m.currentTime||0," +
+                    "t:m.tagName||'',vw:m.videoWidth||0,vh:m.videoHeight||0});" +
                     "}catch(e){return null}})()"
+
+        /** 画中画：把正在播放的视频元素固定定位铺满整个 WebView（进入 PiP 前调用）。 */
+        const val PIP_APPLY_STYLE_JS =
+            "(function(){try{var els=document.querySelectorAll('video');var m=null;" +
+                    "for(var i=0;i<els.length;i++){var e=els[i];if(!e.paused&&e.videoWidth>0){m=e;break}}" +
+                    "if(!m){for(var j=0;j<els.length;j++){if(els[j].videoWidth>0){m=els[j];break}}}" +
+                    "if(!m)return 'none';" +
+                    "var s=m.style;if(!m.__neoPipOrig){m.__neoPipOrig={p:s.position,l:s.left,t:s.top,r:s.right,b:s.bottom," +
+                    "w:s.width,h:s.height,z:s.zIndex,mt:s.marginTop,ml:s.marginLeft,mr:s.marginRight,mb:s.marginBottom};}" +
+                    "s.position='fixed';s.left='0px';s.top='0px';s.right='0px';s.bottom='0px';" +
+                    "s.width='100%';s.height='100%';s.zIndex='2147483647';" +
+                    "s.marginTop='0px';s.marginLeft='0px';s.marginRight='0px';s.marginBottom='0px';" +
+                    "return 'ok'}catch(e){return 'err'}})()"
+
+        /** 画中画：恢复被 PIP_APPLY_STYLE_JS 修改过的视频元素样式（退出 PiP 后调用）。 */
+        const val PIP_RESTORE_STYLE_JS =
+            "(function(){try{var els=document.querySelectorAll('video');" +
+                    "for(var i=0;i<els.length;i++){var m=els[i];var o=m.__neoPipOrig;if(!o)continue;" +
+                    "var s=m.style;s.position=o.p;s.left=o.l;s.top=o.t;s.right=o.r;s.bottom=o.b;" +
+                    "s.width=o.w;s.height=o.h;s.zIndex=o.z;" +
+                    "s.marginTop=o.mt;s.marginLeft=o.ml;s.marginRight=o.mr;s.marginBottom=o.mb;" +
+                    "m.__neoPipOrig=null;}return 'ok'}catch(e){return 'err'}})()"
     }
 
     override fun destroy() {

@@ -2,6 +2,7 @@ package com.neo.browser.ui
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.PictureInPictureParams
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentValues
@@ -23,6 +24,7 @@ import android.os.Looper
 import android.provider.MediaStore
 import android.text.Editable
 import android.text.TextWatcher
+import android.util.Rational
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
@@ -65,6 +67,7 @@ import com.neo.browser.browser.DarkReaderEngine
 import com.neo.browser.browser.TabCallbacks
 import com.neo.browser.browser.WebViewTabSurface
 import com.neo.browser.engine.EngineType
+import com.neo.browser.engine.GeckoPluginLoader
 import com.neo.browser.data.BrowserSettings
 import com.neo.browser.data.LocaleHelper
 import com.neo.browser.data.SearchEngine
@@ -209,6 +212,32 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         handleIncomingIntent(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        checkGeckoPluginUpdate()
+    }
+
+    /**
+     * Gecko 插件落后于应用版本时提示更新（每个应用版本只提示一次）。
+     * 旧插件缺少媒体同步等新内核特性，用户确认后跳转设置页复用现有下载/安装流程。
+     */
+    private fun checkGeckoPluginUpdate() {
+        if (GeckoPluginLoader.wasPluginUpdatePrompted(this)) return
+        if (!GeckoPluginLoader.isPluginOutdated(this)) return
+        GeckoPluginLoader.markPluginUpdatePrompted(this)
+        val installedVer = GeckoPluginLoader.getPluginVersion(this) ?: "旧版本"
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Gecko 内核插件可更新")
+            .setMessage("检测到 Gecko 内核插件（$installedVer）落后于当前应用版本，部分新功能（如媒体播放器同步）需要更新插件后才能生效。是否现在下载更新？")
+            .setPositiveButton("更新") { _, _ ->
+                val i = Intent(this, SettingsActivity::class.java)
+                i.putExtra("auto_update_plugin", true)
+                startActivity(i)
+            }
+            .setNegativeButton("稍后", null)
+            .show()
+    }
+
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
         val data = intent.data ?: return
@@ -216,13 +245,35 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         if (str.endsWith(".xpi", ignoreCase = true) || intent.type == "application/x-xpinstall") {
             lifecycleScope.launch {
                 try {
-                    val ext = withContext(Dispatchers.IO) {
-                        contentResolver.openInputStream(data)?.use { stream ->
-                            app.extensionManager.installXpiStream(stream, ExtensionSource.LOCAL_XPI, str)
+                    val gecko = app.geckoRuntime
+                    if (gecko != null) {
+                        // Gecko 引擎：安装到 GeckoView 原生扩展控制器
+                        val tmpFile = withContext(Dispatchers.IO) {
+                            val out = File(cacheDir, "xpi_${System.currentTimeMillis()}.xpi")
+                            contentResolver.openInputStream(data)?.use { input ->
+                                out.outputStream().use { output -> input.copyTo(output) }
+                            } ?: throw IllegalStateException("无法读取 .xpi 文件")
+                            out
                         }
-                    }
-                    if (ext != null) {
-                        Toast.makeText(this@MainActivity, "已安装 Firefox 扩展: ${ext.name}", Toast.LENGTH_LONG).show()
+                        gecko.installXpiFile(tmpFile) { ok, msg ->
+                            tmpFile.delete()
+                            runOnUiThread {
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    if (ok) "已安装 Firefox 扩展 (Gecko): ${msg ?: ""}" else "安装失败: ${msg ?: "未知错误"}",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        }
+                    } else {
+                        val ext = withContext(Dispatchers.IO) {
+                            contentResolver.openInputStream(data)?.use { stream ->
+                                app.extensionManager.installXpiStream(stream, ExtensionSource.LOCAL_XPI, str)
+                            }
+                        }
+                        if (ext != null) {
+                            Toast.makeText(this@MainActivity, "已安装 Firefox 扩展: ${ext.name}", Toast.LENGTH_LONG).show()
+                        }
                     }
                 } catch (e: Exception) {
                     Toast.makeText(this@MainActivity, "安装 .xpi 失败: ${e.message}", Toast.LENGTH_LONG).show()
@@ -2828,6 +2879,13 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     private var mediaPollRunning: Boolean = false
     private var lastWebMediaPlaying: Boolean = false
 
+    // --- 画中画（PiP）：视频播放中按 Home/多任务键自动进入 ---
+    private var inPipMode = false
+    private val pipHiddenViews = LinkedHashMap<View, Int>()
+    private var lastPipAspect: Rational? = null
+    private var lastVideoPlaying = false
+    private var pipStyleApplied = false
+
     private val mediaPollRunnable = object : Runnable {
         override fun run() {
             if (!mediaPollRunning) return
@@ -2870,10 +2928,19 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             return
         }
         try {
-            val o = JSONObject(result)
+            // WebView.evaluateJavascript 回调值为 JSON 编码：JS 返回字符串时会被再包一层引号并转义，
+            // 需先解码一层再用 JSONObject 解析（与 AI 提取/HTML 导出的处理方式一致）。
+            val decoded = if (result.startsWith("\"")) JsonParser.parseString(result).asString else result
+            val o = JSONObject(decoded)
             val playing = o.optBoolean("p")
             val durationMs = (o.optDouble("d", 0.0) * 1000).toLong()
             lastWebMediaPlaying = playing
+            // PiP 候选状态：仅视频元素（非纯音频）播放中才允许按 Home 自动画中画
+            val tag = o.optString("t", "")
+            val vw = o.optInt("vw", 0)
+            val vh = o.optInt("vh", 0)
+            lastVideoPlaying = playing && tag == "VIDEO" && vw > 0 && vh > 0
+            lastPipAspect = if (vw > 0 && vh > 0) Rational(vw, vh) else null
             ensureSystemMediaSession(tab.id)
             updateSystemMediaMetadata(tab.title, null, durationMs)
             setSystemPlaybackState(if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED)
@@ -2896,26 +2963,32 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         if (systemMediaSession != null && systemMediaTabId == tabId) return
         releaseSystemMediaSession()
         val session = MediaSession(this, "Neo Web Media")
+        // 远程控制按钮应作用于“正在播放媒体的标签页”，而非当前显示的标签页（用户可能已切走）
+        val mediaTabProvider: () -> BrowserTab? = {
+            tabs.firstOrNull { it.id == systemMediaTabId } ?: currentTab()
+        }
         session.setCallback(object : MediaSession.Callback() {
             override fun onPlay() {
-                currentTab()?.surface?.playMedia()
+                mediaTabProvider()?.surface?.playMedia()
             }
 
             override fun onPause() {
-                currentTab()?.surface?.pauseMedia()
+                mediaTabProvider()?.surface?.pauseMedia()
             }
 
             override fun onStop() {
-                currentTab()?.surface?.pauseMedia()
+                mediaTabProvider()?.surface?.pauseMedia()
                 releaseSystemMediaSession()
             }
 
             override fun onSeekTo(pos: Long) {
-                currentTab()?.surface?.seekMedia(pos)
+                mediaTabProvider()?.surface?.seekMedia(pos)
             }
         })
         systemMediaSession = session
         systemMediaTabId = tabId
+        // 未激活的会话在部分系统/ROM 上不会进入媒体通知与锁屏控制，创建后即置为活动会话
+        session.isActive = true
     }
 
     private fun updateSystemMediaMetadata(title: String?, artist: String?, durationMs: Long) {
@@ -2954,6 +3027,66 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         systemMediaSession = null
         systemMediaTabId = -1
         lastWebMediaPlaying = false
+    }
+
+    // --- 画中画（PiP）：播放中按 Home/多任务键自动进入悬浮小窗（类似 YouTube） ---
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        maybeEnterPipOnLeave()
+    }
+
+    private fun maybeEnterPipOnLeave() {
+        if (inPipMode) return
+        if (!lastVideoPlaying) return
+        val tab = currentTab() ?: return
+        if (tab.isHome || tab.engineType != EngineType.WEBVIEW) return
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        val params = PictureInPictureParams.Builder()
+            .setAspectRatio(lastPipAspect ?: Rational(16, 9))
+            .build()
+        try {
+            // 进入前把视频元素固定铺满 WebView，避免 PiP 小窗里显示整个浏览器 UI 的缩略图
+            tab.evaluateScript(WebViewTabSurface.PIP_APPLY_STYLE_JS) { _ -> }
+            pipStyleApplied = true
+            enterPictureInPictureMode(params)
+        } catch (_: Exception) {
+            pipStyleApplied = false
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureMode, newConfig)
+        inPipMode = isInPictureMode
+        if (isInPictureMode) {
+            hideBrowserChromeForPip()
+        } else {
+            restoreBrowserChromeFromPip()
+            if (pipStyleApplied) {
+                pipStyleApplied = false
+                currentTab()?.evaluateScript(WebViewTabSurface.PIP_RESTORE_STYLE_JS)
+            }
+        }
+    }
+
+    /** PiP 模式下只保留网页内容区域，隐藏其余浏览器 UI（工具栏/底栏/主页覆盖层等）。 */
+    private fun hideBrowserChromeForPip() {
+        val root = binding.rootContainer
+        pipHiddenViews.clear()
+        for (i in 0 until root.childCount) {
+            val child = root.getChildAt(i)
+            if (child === binding.contentArea) continue
+            if (child === binding.fullscreenContainer && customView != null) continue
+            if (child.visibility == View.VISIBLE) {
+                pipHiddenViews[child] = child.visibility
+                child.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun restoreBrowserChromeFromPip() {
+        pipHiddenViews.forEach { (v, vis) -> v.visibility = vis }
+        pipHiddenViews.clear()
     }
 
     override fun onBlockedAdIncrement() {

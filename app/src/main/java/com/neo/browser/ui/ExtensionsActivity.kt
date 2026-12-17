@@ -24,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class ExtensionsActivity : AppCompatActivity() {
 
@@ -37,16 +38,38 @@ class ExtensionsActivity : AppCompatActivity() {
         val app = application as NeoApp
         lifecycleScope.launch {
             try {
-                val ext = withContext(Dispatchers.IO) {
-                    contentResolver.openInputStream(uri)?.use { stream ->
-                        app.extensionManager.installXpiStream(stream, ExtensionSource.LOCAL_XPI, uri.toString())
-                    } ?: throw IllegalStateException("无法读取所选文件")
+                val gecko = app.geckoRuntime
+                if (gecko != null) {
+                    // Gecko 引擎：安装到 GeckoView 原生扩展控制器
+                    val tmpFile = withContext(Dispatchers.IO) {
+                        val out = File(cacheDir, "xpi_${System.currentTimeMillis()}.xpi")
+                        contentResolver.openInputStream(uri)?.use { input ->
+                            out.outputStream().use { output -> input.copyTo(output) }
+                        } ?: throw IllegalStateException("无法读取所选文件")
+                        out
+                    }
+                    gecko.installXpiFile(tmpFile) { ok, msg ->
+                        tmpFile.delete()
+                        runOnUiThread {
+                            Toast.makeText(
+                                this@ExtensionsActivity,
+                                if (ok) "已安装 Firefox 扩展 (Gecko): ${msg ?: ""}" else "安装失败: ${msg ?: "未知错误"}",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                } else {
+                    val ext = withContext(Dispatchers.IO) {
+                        contentResolver.openInputStream(uri)?.use { stream ->
+                            app.extensionManager.installXpiStream(stream, ExtensionSource.LOCAL_XPI, uri.toString())
+                        } ?: throw IllegalStateException("无法读取所选文件")
+                    }
+                    Toast.makeText(
+                        this@ExtensionsActivity,
+                        "已安装 Firefox 扩展: ${ext.name} v${ext.version}",
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
-                Toast.makeText(
-                    this@ExtensionsActivity,
-                    "已安装 Firefox 扩展: ${ext.name} v${ext.version}",
-                    Toast.LENGTH_LONG
-                ).show()
             } catch (e: Exception) {
                 MaterialAlertDialogBuilder(this@ExtensionsActivity)
                     .setTitle("插件安装失败")

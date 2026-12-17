@@ -80,6 +80,12 @@ class SettingsActivity : AppCompatActivity() {
 
         setupEngineControls(app)
 
+        // 从主页“插件可更新”弹窗跳入时自动触发下载/安装（消费 extra 避免旋转重建时重复触发）
+        if (intent?.getBooleanExtra("auto_update_plugin", false) == true) {
+            intent.removeExtra("auto_update_plugin")
+            startDownloadAndInstallPlugin(GeckoPluginLoader.getPluginDownloadUrl(this))
+        }
+
         lifecycleScope.launch {
             repo.settings.collectLatest { s ->
                 val isEn = LocaleHelper.isEnglish(this@SettingsActivity)

@@ -101,6 +101,34 @@ class ExtensionManager(private val context: Context) {
     private val activeAlarms = ConcurrentHashMap<String, MutableMap<String, Long>>()
     private val portOrigins = ConcurrentHashMap<String, Triple<String, String, Int>>() // portId -> (extId, sourceContextType, tabId)
 
+    // --- 扩展 webRequest 阻塞拦截（AdGuard 等广告拦截扩展依赖） ---
+    // 扩展 background 注册 webRequest.onBeforeRequest 监听器后，原生层在页面资源请求前
+    // 同步询问扩展是否拦截（经 port 通道 → bridge → background 监听器）
+    private data class WrFilterSpec(
+        val urls: List<String>,
+        val types: List<String>,
+        val regexFilter: String?
+    )
+
+    private data class WrListener(
+        val filter: WrFilterSpec?, // null = 匹配所有请求
+        val blocking: Boolean,
+        val event: String? = null // 注册的事件名（如 webRequest.onBeforeRequest）
+    )
+
+    private val wrListeners = ConcurrentHashMap<String, MutableList<WrListener>>() // extId -> listeners
+    private val wrBackgroundPortByExt = ConcurrentHashMap<String, String>() // extId -> background 侧 neo-webrequest portId
+    private val wrPending = ConcurrentHashMap<Int, CompletableDeferred<Boolean?>>() // reqId -> 是否拦截/重定向
+    private val wrReqIdSeq = java.util.concurrent.atomic.AtomicInteger(1)
+    private val wrBlockedHostCount = ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
+    // URL → 拦截决策缓存（广告 URL 跨页面重复率高，避免每次请求都走跨进程调度）；
+    // 拦截决策长期有效，放行决策 30s 后过期（避免过滤器加载完成前的误放行被永久缓存）
+    private val wrDecisionCache = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, Pair<Long, Boolean>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, Boolean>>?): Boolean {
+            return size > 4000
+        }
+    })
+
     @Volatile
     var tabHost: BrowserTabHost? = null
 
@@ -340,6 +368,207 @@ class ExtensionManager(private val context: Context) {
             .sortedByDescending { it.priority }
         val top = matched.firstOrNull() ?: return null
         return if (top.actionType == "allow") null else top
+    }
+
+    // --- 扩展 webRequest 阻塞拦截调度 ---
+
+    /**
+     * 页面资源请求前同步询问已注册 webRequest 监听的扩展是否拦截。
+     * 返回 true 表示应阻断请求（返回空响应）。
+     * 仅在存在活跃监听器时才产生跨进程调用，否则零开销。
+     */
+    fun queryWebRequestBlock(url: String, isMainFrame: Boolean, tabId: Int, method: String = "GET", referer: String? = null): Boolean {
+        // 主框架导航不拦截（避免把用户困在广告页）；扩展内部资源不参与
+        if (isMainFrame) return false
+        if (url.contains(".neo-ext.local") || url.contains(".tswebextension.invalid") || url.startsWith("moz-extension://")) return false
+        val cached = wrDecisionCache[url]
+        if (cached != null) {
+            val (ts, blocked) = cached
+            if (blocked || System.currentTimeMillis() - ts < WR_NEGATIVE_CACHE_MS) {
+                if (blocked) noteWrBlocked(url, "cache")
+                return blocked
+            }
+            wrDecisionCache.remove(url)
+        }
+        val enabledIds = _extensions.value.filter { it.enabled }.map { it.id }
+        if (enabledIds.isEmpty()) return false
+        // 快速预筛：至少一个扩展有匹配该 URL 的监听器才发起调度
+        var candidateExt: String? = null
+        for (extId in enabledIds) {
+            val listeners = wrListeners[extId] ?: continue
+            if (listeners.isEmpty()) continue
+            if (wrBackgroundPortByExt[extId] == null) continue
+            for (l in listeners) {
+                if (!l.blocking) continue
+                // 只对有 onBeforeRequest 监听器的扩展发起调度（其它事件需要请求/响应上下文）
+                if (l.event != null && l.event != "webRequest.onBeforeRequest") continue
+                if (matchesWrFilterNative(url, isMainFrame, l.filter)) {
+                    candidateExt = extId
+                    break
+                }
+            }
+            if (candidateExt != null) break
+        }
+        if (candidateExt == null) return false
+
+        val reqId = wrReqIdSeq.getAndIncrement()
+        val deferred = CompletableDeferred<Boolean?>()
+        wrPending[reqId] = deferred
+        val payload = JSONObject().apply {
+            put("reqId", reqId)
+            put("detail", JSONObject().apply {
+                put("url", url)
+                put("tabId", tabId)
+                // AdGuard 的监听器会读 method/originUrl 等字段（缺失会抛异常或无法匹配）
+                put("method", method)
+                if (!referer.isNullOrEmpty()) {
+                    put("originUrl", referer)
+                    put("initiator", referer)
+                }
+                put("requestId", "$tabId-$reqId")
+                put("timeStamp", System.currentTimeMillis())
+                put("frameId", 0)
+                put("parentFrameId", -1)
+                if (isMainFrame) put("type", "main_frame")
+            })
+        }.toString()
+        emitEventToExtension(candidateExt, "background", "webRequest.dispatch", payload)
+        val dispatchStart = System.currentTimeMillis()
+        val result = kotlinx.coroutines.runBlocking {
+            withTimeoutOrNull(WR_DISPATCH_TIMEOUT_MS) { deferred.await() }
+        }
+        val dispatchMs = System.currentTimeMillis() - dispatchStart
+        if (dispatchMs > 100) {
+            debugLog("wr-dispatch slow ${dispatchMs}ms ext=$candidateExt :: ${url.take(100)}")
+        }
+        wrPending.remove(reqId)
+        val blocked = result == true
+        wrDecisionCache[url] = System.currentTimeMillis() to blocked
+        if (blocked) {
+            noteWrBlocked(url, candidateExt ?: "?")
+        }
+        return blocked
+    }
+
+    private fun noteWrBlocked(url: String, extId: String) {
+        try {
+            val host = java.net.URI(url).host?.lowercase() ?: url
+            val c = wrBlockedHostCount.getOrPut(host) { java.util.concurrent.atomic.AtomicInteger(0) }
+            val n = c.incrementAndGet()
+            if (n <= 5 || n % 50 == 0) {
+                debugLog("wr-blocked [$extId] $host x$n :: ${url.take(120)}")
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    /** 是否有已启用的扩展注册了可用的 webRequest 监听器（决定页面是否注入拦截器）。 */
+    fun hasActiveWebRequestListeners(): Boolean {
+        val enabledIds = _extensions.value.filter { it.enabled }.map { it.id }
+        if (enabledIds.isEmpty()) return false
+        for (extId in enabledIds) {
+            val listeners = wrListeners[extId] ?: continue
+            if (listeners.isEmpty()) continue
+            if (wrBackgroundPortByExt[extId] == null) continue
+            val hasOnBeforeRequest = listeners.any { it.blocking && (it.event == null || it.event == "webRequest.onBeforeRequest") }
+            if (hasOnBeforeRequest) return true
+        }
+        return false
+    }
+
+    private fun handleWrFiltersMessage(extId: String, filtersEl: com.google.gson.JsonArray?) {
+        val parsed = mutableListOf<WrListener>()
+        if (filtersEl != null) {
+            for (el in filtersEl) {
+                if (!el.isJsonObject) continue
+                val fobj = el.asJsonObject
+                val filterEl = fobj.get("filter")
+                val filterObj = if (filterEl != null && filterEl.isJsonObject) filterEl.asJsonObject else null
+                val opts = fobj.get("opts")?.let { o -> if (o.isJsonObject) o.asJsonObject else null }
+                val spec = if (filterObj != null) parseWrFilter(filterObj) else null
+                // 无 filter 或 filter 带 urls/regexFilter 时视为可阻塞；纯观察型（无 filter 且无 opts.types）也算
+                val blocking = spec != null || opts?.has("types") == true
+                val eventEl = fobj.get("event")
+                val event = if (eventEl != null && eventEl.isJsonPrimitive) eventEl.asString else null
+                parsed.add(WrListener(spec, blocking || spec == null, event))
+            }
+        }
+        synchronized(lock) {
+            wrListeners[extId] = parsed.toMutableList()
+        }
+        wrDecisionCache.clear() // 过滤器集变化，旧决策失效
+        debugLog("wr-filters ext=$extId count=${parsed.size} blocking=${parsed.count { it.blocking }}")
+    }
+
+    private fun parseWrFilter(filterObj: JsonObject): WrFilterSpec? {
+        val urlsEl = filterObj.get("urls")
+        val urls = if (urlsEl != null && urlsEl.isJsonArray) urlsEl.asJsonArray.mapNotNull { it.asString } else emptyList()
+        val typesEl = filterObj.get("types")
+        val types = if (typesEl != null && typesEl.isJsonArray) typesEl.asJsonArray.mapNotNull { it.asString } else emptyList()
+        val regex = filterObj.get("regexFilter")?.let { r -> if (r.isJsonNull) null else r.asString }
+        if (urls.isEmpty() && types.isEmpty() && regex == null) return null
+        return WrFilterSpec(urls, types, regex)
+    }
+
+    /** 原生侧 filter 预匹配（与 bridge 内 JS 版语义一致）；filter 为 null 时匹配所有请求。 */
+    private fun matchesWrFilterNative(url: String, isMainFrame: Boolean, filter: WrFilterSpec?): Boolean {
+        if (filter == null) return true
+        if (filter.urls.isNotEmpty()) {
+            var ok = false
+            for (u in filter.urls) {
+                if (matchesWrUrlSpec(url, u)) { ok = true; break }
+            }
+            if (!ok) return false
+        }
+        if (filter.regexFilter != null) {
+            try {
+                if (!Regex(filter.regexFilter, RegexOption.IGNORE_CASE).containsMatchIn(url)) return false
+            } catch (_: Exception) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private fun matchesWrUrlSpec(url: String, spec: String): Boolean {
+        val s = spec.trim()
+        if (s.isEmpty() || s == "<all_urls>") return true
+        if (s.startsWith("||")) {
+            val rest = s.removePrefix("||").trimEnd('^')
+            val hostPart = rest.substringBefore('/').substringBefore('^').lowercase()
+            val uri = try { java.net.URI(url) } catch (_: Exception) { return false }
+            val host = uri.host?.lowercase() ?: return false
+            if (hostPart.isNotEmpty() && host != hostPart && !host.endsWith(".$hostPart")) return false
+            val pathPart = if (rest.contains('/')) "/" + rest.substringAfter('/') else ""
+            if (pathPart.isNotEmpty()) {
+                val cleaned = pathPart.replace("*", "").lowercase()
+                if (cleaned.isNotEmpty() && !url.lowercase().contains(cleaned)) return false
+            }
+            return true
+        }
+        if (s.contains('*')) {
+            return ExtensionUrlMatcher.matchesGlob(url.lowercase(), s.lowercase())
+        }
+        return url.lowercase().contains(s.lowercase())
+    }
+
+    /** 扩展系统调试日志：写入应用私有目录 + logcat（release 包可通过 adb root 读取）。 */
+    fun debugLog(message: String) {
+        android.util.Log.d("NeoExtWr", message)
+        try {
+            val f = java.io.File(context.filesDir, "neo_ext_wr_debug.log")
+            f.appendText("${java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())} $message\n", Charsets.UTF_8)
+            if (f.length() > 512 * 1024) {
+                val lines = f.readLines()
+                f.writeText(lines.takeLast(2000).joinToString("\n"))
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    companion object {
+        private const val WR_DISPATCH_TIMEOUT_MS = 400L
+        private const val WR_NEGATIVE_CACHE_MS = 30_000L
     }
 
     // --- Background WebView Lifecycle ---
@@ -1049,6 +1278,11 @@ class ExtensionManager(private val context: Context) {
                         val portName = args.get("name")?.asString ?: ""
                         if (portId.isNotEmpty()) {
                             portOrigins[portId] = Triple(extId, contextType, tabId)
+                            if (portName == "neo-webrequest" && contextType == "background") {
+                                // background 侧打开了 webRequest 调度通道：记录 portId 供原生层直接下发 dispatch
+                                wrBackgroundPortByExt[extId] = portId
+                                debugLog("wr-port connected ext=$extId portId=$portId")
+                            }
                             val senderTab = tabHost?.getTabSnapshots()?.firstOrNull { it.id == tabId }
                             val senderObj = JsonObject().apply {
                                 addProperty("id", extId)
@@ -1071,6 +1305,29 @@ class ExtensionManager(private val context: Context) {
                         val portId = args.get("portId")?.asString ?: ""
                         val messageEl = args.get("message")
                         val origin = portOrigins[portId]
+                        // 拦截 background → 页面的 webRequest 调度消息（wr-filters / wr-response）
+                        if (contextType == "background" && messageEl != null && messageEl.isJsonObject) {
+                            val mobj = messageEl.asJsonObject
+                            when (mobj.get("type")?.asString) {
+                                "wr-filters" -> {
+                                    handleWrFiltersMessage(extId, mobj.getAsJsonArray("filters"))
+                                    callback("null", null)
+                                    return@launch
+                                }
+                                "wr-response" -> {
+                                    val reqId = mobj.get("reqId")?.asInt ?: -1
+                                    // result 可能是 JsonNull（监听器放行时回传 null），不能直接 asJsonObject
+                                    val resEl = mobj.get("result")
+                                    val resObj = if (resEl != null && resEl.isJsonObject) resEl.asJsonObject else null
+                                    val cancel = resObj?.get("cancel")?.asBoolean ?: false
+                                    val redirectUrl = resObj?.get("redirectUrl")?.let { r -> if (r.isJsonNull) null else r.asString }
+                                    val blocked = cancel || redirectUrl != null
+                                    wrPending.remove(reqId)?.complete(blocked)
+                                    callback("null", null)
+                                    return@launch
+                                }
+                            }
+                        }
                         if (portId.isNotEmpty() && origin != null) {
                             val (targetExtId, openerCtx, _) = origin
                             val payload = JsonObject().apply {
@@ -1098,6 +1355,11 @@ class ExtensionManager(private val context: Context) {
                         val origin = portOrigins.remove(portId)
                         if (portId.isNotEmpty() && origin != null) {
                             val (targetExtId, openerCtx, _) = origin
+                            if (wrBackgroundPortByExt[targetExtId] == portId) {
+                                wrBackgroundPortByExt.remove(targetExtId)
+                                wrListeners.remove(targetExtId)
+                                debugLog("wr-port disconnected ext=$targetExtId")
+                            }
                             val json = JsonObject().apply { addProperty("portId", portId) }.toString()
                             if (contextType == "background") {
                                 if (openerCtx == "popup") {

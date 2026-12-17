@@ -19,15 +19,59 @@
         const localPorts = new Map();
 
         const eventListeners = new Map();
+        // 阻塞型 webRequest 事件：同步收集监听器返回值（如 {cancel:true}），经 port 通道回传原生层
+        const blockingEventMeta = new Map();
+        let wrPort = null;
+        let wrPortReady = false;
+        const wrPending = new Map();
+        let nextWrReqId = 1;
+
+        function ensureWebRequestPort() {
+            if (wrPort || typeof runtimeApi.connect !== "function") return;
+            try {
+                wrPort = runtimeApi.connect({ name: "neo-webrequest" });
+                wrPort.onMessage.addListener((msg) => {
+                    if (!msg || typeof msg !== "object") return;
+                    if (msg.type === "wr-response" && msg.reqId) {
+                        const resolve = wrPending.get(msg.reqId);
+                        if (resolve) {
+                            wrPending.delete(msg.reqId);
+                            resolve(msg.result || null);
+                        }
+                    }
+                });
+                wrPort.onDisconnect.addListener(() => {
+                    wrPort = null;
+                    wrPortReady = false;
+                    wrPending.forEach((resolve) => resolve(null));
+                    wrPending.clear();
+                });
+                // 等 background 侧 onConnect 完成握手后再认为可用
+                setTimeout(() => { wrPortReady = true; }, 300);
+            } catch (_) { wrPort = null; }
+        }
+
         function createEvent(name) {
             const set = new Set();
             eventListeners.set(name, set);
-            return {
-                addListener(fn) {
-                    if (typeof fn === "function") set.add(fn);
+            const isBlockingWr = name.indexOf("webRequest.on") === 0;
+            const evt = {
+                addListener(fn, filter, opts) {
+                    if (typeof fn === "function") {
+                        set.add(fn);
+                        if (isBlockingWr) {
+                            blockingEventMeta.set(fn, { filter: filter || null, opts: opts || null, event: name });
+                            ensureWebRequestPort();
+                            notifyNativeWrFilters();
+                        }
+                    }
                 },
                 removeListener(fn) {
                     set.delete(fn);
+                    if (blockingEventMeta.has(fn)) {
+                        blockingEventMeta.delete(fn);
+                        notifyNativeWrFilters();
+                    }
                 },
                 hasListener(fn) {
                     return set.has(fn);
@@ -36,6 +80,85 @@
                     return set.size > 0;
                 }
             };
+            if (isBlockingWr) {
+                evt._dispatchBlocking = function (detail) {
+                    let cancel = false;
+                    let redirectUrl = null;
+                    for (const fn of Array.from(set)) {
+                        try {
+                            const res = fn(detail);
+                            if (res && typeof res === "object") {
+                                if (res.cancel === true) cancel = true;
+                                if (typeof res.redirectUrl === "string" && res.redirectUrl) redirectUrl = res.redirectUrl;
+                            }
+                        } catch (_) {}
+                    }
+                    return { cancel: cancel, redirectUrl: redirectUrl };
+                };
+            }
+            return evt;
+        }
+
+        function notifyNativeWrFilters() {
+            if (!wrPort) return;
+            try {
+                const filters = [];
+                blockingEventMeta.forEach((meta, fn) => {
+                    filters.push({ filter: meta.filter, opts: meta.opts, event: meta.event });
+                });
+                wrPort.postMessage({ type: "wr-filters", filters: filters });
+            } catch (_) {}
+        }
+
+        // background 侧对 webRequest filter 的简化预匹配（与原生 ExtensionUrlMatcher 语义一致），
+        // 无 filter 时视为匹配所有请求
+        function matchesWrFilter(detail, filter) {
+            if (!filter) return true;
+            const url = detail && detail.url ? String(detail.url) : "";
+            if (!url) return false;
+            let host = "";
+            try { host = new URL(url).hostname.toLowerCase(); } catch (_) { return false; }
+            if (filter.urls && Array.isArray(filter.urls) && filter.urls.length > 0) {
+                let ok = false;
+                for (const u of filter.urls) {
+                    if (matchWrUrlSpec(url, host, String(u))) { ok = true; break; }
+                }
+                if (!ok) return false;
+            }
+            if (filter.initiator && Array.isArray(filter.initiator) && filter.initiator.length > 0) {
+                // 简化处理：不过滤 initiator
+            }
+            if (filter.tabId !== undefined && filter.tabId !== null && filter.tabId >= 0 &&
+                detail.tabId !== undefined && detail.tabId !== filter.tabId) {
+                return false;
+            }
+            if (filter.types && Array.isArray(filter.types) && filter.types.length > 0 && detail.type) {
+                if (filter.types.indexOf(detail.type) < 0) return false;
+            }
+            return true;
+        }
+
+        function matchWrUrlSpec(url, host, spec) {
+            let s = String(spec || "").trim();
+            if (!s || s === "<all_urls>") return true;
+            // 简化版 urlFilter：支持 ||host、*通配、|前缀
+            if (s.indexOf("||") === 0) {
+                const rest = s.slice(2).replace(/\^+$/, "");
+                const hp = rest.split("/")[0].split("^")[0];
+                if (hp && !(host === hp || host.endsWith("." + hp))) return false;
+                const pathPart = rest.indexOf("/") >= 0 ? "/" + rest.slice(rest.indexOf("/") + 1) : "";
+                if (pathPart && url.toLowerCase().indexOf(pathPart.toLowerCase().replace(/\*/g, "")) < 0) return false;
+                return true;
+            }
+            if (s.indexOf("*") >= 0) {
+                const re = new RegExp("^" + s.split("*").map(escapeRegExpStr).join(".*") + "$", "i");
+                return re.test(url);
+            }
+            return url.toLowerCase().indexOf(s.toLowerCase()) >= 0;
+        }
+
+        function escapeRegExpStr(s) {
+            return s.replace(/[.+?^${}()[\]|\\]/g, "\\$&");
         }
 
         function emitEvent(name, args) {
@@ -233,7 +356,39 @@
                 } else if (eventName === "runtime.onConnect") {
                     const portObj = createPortObject(data.portId, data.name || "", data.sender);
                     localPorts.set(data.portId, portObj);
+                    if (contextType === "background" && data.name === "neo-webrequest") {
+                        wrPort = portObj;
+                        wrPortReady = true;
+                    }
                     emitEvent("runtime.onConnect", [portObj]);
+                } else if (eventName === "webRequest.dispatch") {
+                    if (contextType === "background" && wrPort) {
+                        const reqId = data.reqId;
+                        const detail = data.detail || {};
+                        let result = null;
+                        try {
+                            for (const [fn, meta] of Array.from(blockingEventMeta.entries())) {
+                                // 只把请求派发给 onBeforeRequest 监听器（其它事件需要请求/响应上下文，此时不存在）
+                                if (meta.event && meta.event !== "webRequest.onBeforeRequest") continue;
+                                if (matchesWrFilter(detail, meta.filter)) {
+                                    const res = fn(detail);
+                                    if (res && typeof res === "object" && (res.cancel === true || typeof res.redirectUrl === "string")) {
+                                        result = { cancel: res.cancel === true, redirectUrl: res.redirectUrl || null };
+                                        break;
+                                    }
+                                }
+                            }
+                        } catch (e) {
+                            result = null;
+                            window.__neoWrErrCount = (window.__neoWrErrCount || 0) + 1;
+                            if (window.__neoWrErrCount <= 5) {
+                                logToNative("info", "wr-dispatch-err reqId=" + reqId + " :: " + (e && e.stack ? String(e.stack).split("\n").slice(0, 3).join(" | ") : e));
+                            }
+                        }
+                        try {
+                            wrPort.postMessage({ type: "wr-response", reqId: reqId, result: result });
+                        } catch (_) {}
+                    }
                 } else if (eventName === "port.message") {
                     const p = localPorts.get(data.portId);
                     if (p) p._deliverMessage(data.message);
