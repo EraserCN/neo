@@ -29,7 +29,7 @@
             android:layout_height="wrap_content"
             android:paddingHorizontal="20dp"
             android:paddingBottom="12dp"
-            android:text="关于"
+            android:text="@string/about_title"
             android:textColor="@color/neo_on_surface"
             android:textSize="26sp"
             android:textStyle="bold" />
@@ -75,7 +75,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="4dp"
                         android:text="v1.0.2"
-                        android:textColor="@color/neo_primary"
+                        android:textColor="?attr/neoAccent"
                         android:textSize="13sp"
                         android:textStyle="bold" />
                 </LinearLayout>
@@ -99,7 +99,7 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="作者"
+                            android:text="@string/author_label"
                             android:textColor="@color/neo_on_surface"
                             android:textSize="15sp" />
 
@@ -127,7 +127,7 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="编译时间"
+                            android:text="@string/build_time_label"
                             android:textColor="@color/neo_on_surface"
                             android:textSize="15sp" />
 
@@ -155,7 +155,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="编译环境"
+                            android:text="@string/build_env_label"
                             android:textColor="@color/neo_on_surface"
                             android:textSize="15sp" />
 

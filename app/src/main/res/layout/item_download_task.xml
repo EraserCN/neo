@@ -75,7 +75,7 @@
         android:layout_height="4dp"
         android:layout_marginTop="10dp"
         android:max="100"
-        android:progressTint="@color/neo_primary" />
+        android:progressTint="?attr/neoAccent" />
 
     <LinearLayout
         android:id="@+id/layoutDlActionChips"

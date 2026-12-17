@@ -58,6 +58,7 @@ class NeoApp : Application() {
         if (!browserRepository.settings.value.matrixThemeEnabled) {
             AboutActivity.setMatrixThemeUnlocked(this, false)
         }
+        com.neo.browser.data.LocaleHelper.applyAppLanguage(browserRepository.settings.value.appLanguage)
         com.neo.browser.browser.DarkReaderEngine.applyAppNightMode(browserRepository.settings.value)
 
         if (GeckoPluginLoader.isGeckoInjected) {

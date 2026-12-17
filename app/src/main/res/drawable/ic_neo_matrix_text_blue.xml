@@ -1,0 +1,30 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="92dp"
+    android:height="38dp"
+    android:viewportWidth="104"
+    android:viewportHeight="44">
+
+    <path
+        android:fillColor="@color/neo_on_surface"
+        android:pathData="M6,7 H14.5 V11.2 C16.8,8.2 20,6.6 24,6.6 C30.2,6.6 34,11.2 34,18.8 V21.4 H25.5 V19 C25.5,14.8 23.6,12.8 20.6,12.8 C17.1,12.8 14.5,15.8 14.5,20.2 V21.4 H6 Z" />
+    <path
+        android:fillColor="@color/neo_on_surface"
+        android:pathData="M6,24 H14.5 V37 H6 Z M25.5,24 H34 V37 H25.5 Z" />
+    <path
+        android:fillColor="@color/neo_secondary"
+        android:pathData="M6,21.7 H14.5 V23.6 H6 Z M25.5,21.7 H34 V23.6 H25.5 Z" />
+
+    <path
+        android:fillColor="@color/neo_on_surface"
+        android:pathData="M53.5,6.6 C62.2,6.6 67.8,13 67.8,22.2 H46.2 C46.8,26.8 49.5,29.8 54,29.8 C57.6,29.8 60,28.2 62,26.2 L66.6,31.2 C63.6,34.8 59.2,37 53.8,37 C44.5,37 38.2,30.2 38.2,21.8 C38.2,13 44.5,6.6 53.5,6.6 Z M46.4,17.2 H60 C59.4,13.6 57,11.8 53.5,11.8 C49.8,11.8 47.2,13.8 46.4,17.2 Z" />
+    <path
+        android:fillColor="@color/neo_secondary"
+        android:pathData="M38.2,19.6 H67.8 V21.5 H38.2 Z" />
+
+    <path
+        android:fillColor="@color/neo_on_surface"
+        android:pathData="M86,6.6 C94.6,6.6 100.4,13 100.4,21.8 C100.4,30.6 94.6,37 86,37 C77.4,37 71.6,30.6 71.6,21.8 C71.6,13 77.4,6.6 86,6.6 Z M86,13.4 C81.8,13.4 79.4,16.8 79.4,21.8 C79.4,26.8 81.8,30.2 86,30.2 C90.2,30.2 92.6,26.8 92.6,21.8 C92.6,16.8 90.2,13.4 86,13.4 Z" />
+    <path
+        android:fillColor="@color/neo_secondary"
+        android:pathData="M71.6,19.6 H79.4 V21.5 H71.6 Z M92.6,19.6 H100.4 V21.5 H92.6 Z" />
+</vector>

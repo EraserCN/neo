@@ -17,7 +17,7 @@
         android:layout_height="wrap_content"
         android:paddingHorizontal="20dp"
         android:paddingBottom="8dp"
-        android:text="书签与历史"
+        android:text="@string/bookmarks_history"
         android:textColor="@color/neo_on_surface"
         android:textSize="26sp"
         android:textStyle="bold" />
@@ -42,12 +42,12 @@
         <com.google.android.material.tabs.TabItem
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="书签收藏" />
+            android:text="@string/tab_bookmarks" />
 
         <com.google.android.material.tabs.TabItem
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="历史记录" />
+            android:text="@string/tab_history" />
     </com.google.android.material.tabs.TabLayout>
 
     <LinearLayout
@@ -83,7 +83,7 @@
                 android:layout_marginStart="8dp"
                 android:layout_weight="1"
                 android:background="@null"
-                android:hint="搜索标题或网址..."
+                android:hint="@string/search_bh_hint"
                 android:imeOptions="actionSearch"
                 android:inputType="text"
                 android:singleLine="true"
@@ -114,7 +114,7 @@
             android:minWidth="0dp"
             android:minHeight="36dp"
             android:paddingHorizontal="10dp"
-            android:text="清空"
+            android:text="@string/clear"
             android:textColor="@color/neo_danger"
             android:textSize="12sp"
             android:visibility="gone" />
@@ -159,7 +159,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
-            android:text="暂无记录"
+            android:text="@string/empty_records"
             android:textColor="@color/neo_on_surface_muted"
             android:textSize="14sp"
             android:visibility="gone" />

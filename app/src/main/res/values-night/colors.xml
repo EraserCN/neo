@@ -6,6 +6,8 @@
     <color name="neo_primary_container">#4A131E</color>
     <color name="neo_on_primary_container">#FFD9DF</color>
     <color name="neo_secondary">#4D96FF</color>
+    <color name="neo_secondary_container">#1B3A66</color>
+    <color name="neo_on_secondary_container">#D6E4FF</color>
 
     <color name="neo_surface">#0E1014</color>
     <color name="neo_surface_card">#1A1D24</color>

@@ -3,8 +3,183 @@
     <string name="app_name">neo</string>
     <string name="search_hint">搜索或输入网址</string>
     <string name="incognito_mode">无痕模式</string>
+    <string name="incognito_badge">无痕中</string>
     <string name="download_manager">下载管理</string>
     <string name="extensions_title">Firefox 扩展</string>
     <string name="bookmarks_history">书签与历史</string>
-    <string name="settings_title">浏览器设置</string>
+    <string name="settings_title">设置</string>
+    <string name="about_title">关于</string>
+    <string name="changelog_title">版本特性</string>
+
+    <!-- Homepage -->
+    <string name="privacy_guard">隐私守护</string>
+    <string name="blocked_ads_fmt">已拦截 %d 次广告</string>
+    <string name="enabled_ext_fmt">已启用 %d 个</string>
+    <string name="addon_store">插件商店</string>
+    <string name="bookmarks_history_short">书签历史</string>
+    <string name="detected_addon">检测到 Firefox 扩展</string>
+    <string name="addon_install_hint">可一键下载并安装到 Neo 浏览器</string>
+    <string name="install_addon">安装插件</string>
+    <string name="ai_summarize">AI 总结</string>
+    <string name="find_in_page_hint">页内查找...</string>
+    <string name="clipboard_tag">剪贴板</string>
+    <string name="visit_action">访问 →</string>
+    <string name="search_overlay_hint">输入网址或搜索内容</string>
+    <string name="cancel">取消</string>
+    <string name="go_action">前往</string>
+    <string name="ai_title">AI 网页总结</string>
+    <string name="ai_extracting">正在提取网页正文...</string>
+    <string name="copy">复制</string>
+    <string name="stop_summary">停止总结</string>
+    <string name="retry_summary">重新总结</string>
+
+    <!-- Grid Menu & Tab Switcher -->
+    <string name="chip_incognito">无痕浏览</string>
+    <string name="chip_dark_web">夜间网页</string>
+    <string name="chip_desktop">电脑版</string>
+    <string name="chip_adblock">广告拦截</string>
+    <string name="chip_no_image">无图省流</string>
+    <string name="restore_closed">恢复关闭</string>
+    <string name="close_all">全部关闭</string>
+    <string name="new_incognito_tab">新建无痕页</string>
+    <string name="new_tab_plus">+ 新建标签页</string>
+    <string name="new_tab_title">新标签页</string>
+    <string name="incognito_tag">无痕</string>
+    <string name="current_tag">当前</string>
+    <string name="popup_title">扩展弹窗</string>
+    <string name="settings_short">设置</string>
+
+    <!-- Settings -->
+    <string name="section_engine">浏览器内核</string>
+    <string name="section_general">搜索与网页内核</string>
+    <string name="section_appearance">外观与语言</string>
+    <string name="section_network">下载与网络</string>
+    <string name="section_privacy">隐私与清理</string>
+    <string name="local_install">本地安装</string>
+    <string name="uninstall_plugin">卸载插件</string>
+    <string name="default_search_engine">默认搜索引擎</string>
+    <string name="browser_ua">浏览器标识</string>
+    <string name="adblock_builtin">内置广告拦截</string>
+    <string name="edge_swipe_nav">边缘左右滑动前进/后退</string>
+    <string name="adaptive_dark_mode">自适应深色模式</string>
+    <string name="force_dark_web">强制网页深色模式</string>
+    <string name="dark_whitelist">深色模式网页白名单</string>
+    <string name="ai_auto_prompt">长文自动弹出 AI 总结按钮</string>
+    <string name="home_pill_badge">主页内核药丸</string>
+    <string name="bottom_glass_opacity">底栏液态玻璃不透明度</string>
+    <string name="app_language">界面语言</string>
+    <string name="lang_system">跟随系统</string>
+    <string name="lang_zh">简体中文</string>
+    <string name="lang_en">English</string>
+    <string name="matrix_crt">CRT 扫描线效果</string>
+    <string name="matrix_glitch">Cyberpunk Glitch 故障艺术</string>
+    <string name="wifi_only_dl">仅在 Wi-Fi 下下载文件</string>
+    <string name="default_threads">默认并发下载线程数</string>
+    <string name="clear_cache">清除网页缓存</string>
+    <string name="clear_cookies">清除全部 Cookie 和站点数据</string>
+    <string name="check_update">检查更新</string>
+    <string name="up_to_date">已是最新版本</string>
+    <string name="changelog_entry">版本特性</string>
+    <string name="changelog_arrow">更新日志  ›</string>
+    <string name="about_neo">关于 neo</string>
+
+    <!-- About -->
+    <string name="author_label">作者</string>
+    <string name="build_time_label">编译时间</string>
+    <string name="build_env_label">编译环境</string>
+
+    <!-- Bookmarks / History / Downloads / Extensions -->
+    <string name="tab_bookmarks">书签收藏</string>
+    <string name="tab_history">历史记录</string>
+    <string name="search_bh_hint">搜索标题或网址...</string>
+    <string name="search_history_hint">搜索历史关键词、标题或网址...</string>
+    <string name="clear">清空</string>
+    <string name="empty_records">暂无记录</string>
+    <string name="tab_all">全部</string>
+    <string name="tab_downloading">下载中</string>
+    <string name="tab_completed">已完成</string>
+    <string name="empty_downloads">暂无下载任务</string>
+    <string name="import_local_xpi">导入本地 .xpi</string>
+    <string name="browse_amo">逛 Firefox 商店</string>
+    <string name="empty_extensions">暂未安装扩展</string>
+    <string name="ext_log">日志</string>
+    <string name="ext_open_panel">打开面板</string>
+    <string name="ext_uninstall">卸载</string>
+    <string name="install_as_addon">安装为 Firefox 插件</string>
+    <string name="open_file">打开文件</string>
+    <string name="new_download_title">新建下载任务</string>
+    <string name="probing_file">正在探测文件信息...</string>
+    <string name="filename_hint">文件名</string>
+    <string name="concurrent_threads">并发线程数</string>
+    <string name="download_now">立即下载</string>
+
+    <!-- Pill interaction & Matrix quotes -->
+    <string name="pill_hide_title">关闭主页药丸图标</string>
+    <string name="pill_hide_message">确定关闭主页的药丸图案吗？后续可在设置中重新显示。</string>
+    <string name="pill_hide_confirm">关闭</string>
+    <string name="adblock_toast_on">已开启广告拦截</string>
+    <string name="adblock_toast_off">已关闭广告拦截</string>
+    <string name="home_incognito_title">无痕浏览 · 搜索或输入网址</string>
+    <string name="pill_quote_1">我知道功夫。</string>
+    <string name="pill_quote_2">欢迎来到真实世界。</string>
+    <string name="pill_quote_3">矩阵无处不在。</string>
+    <string name="pill_quote_4">解放你的思想。</string>
+    <string name="pill_quote_5">不要试图弯曲勺子。</string>
+    <string name="pill_quote_6">没有勺子。</string>
+    <string name="pill_quote_7">枪，还有很多枪。</string>
+    <string name="pill_quote_8">既视感。</string>
+
+    <!-- AI summary -->
+    <string name="ai_no_content">未能提取到网页正文</string>
+    <string name="ai_summarizing_fmt">正在由 %1$s 总结中（可随时点击停止打断）...</string>
+    <string name="ai_done_fmt">%1$s 总结完成</string>
+    <string name="ai_retry">重试</string>
+
+    <!-- Settings misc -->
+    <string name="whitelist_count_fmt">%1$d 个</string>
+    <string name="threads_fmt">%1$d 线程</string>
+    <string name="cache_cleared">已清除网页缓存</string>
+    <string name="clear_cookies_title">清除全部 Cookie</string>
+    <string name="clear_cookies_message">这将退出所有已登录网站，确定继续吗？</string>
+    <string name="clear_cookies_confirm">确定清除</string>
+    <string name="cookies_cleared">已清除全部 Cookie 和站点数据</string>
+    <string name="update_available_fmt">发现新版本 v%1$s</string>
+
+    <!-- Engine card & plugin dialogs -->
+    <string name="engine_current_fmt">当前内核：%1$s</string>
+    <string name="engine_status_enabled_fmt">已启用 · v%1$s</string>
+    <string name="engine_status_installed_fmt">已安装 · v%1$s</string>
+    <string name="engine_status_not_installed">未安装</string>
+    <string name="btn_switch_back_fmt">切换回 %1$s</string>
+    <string name="btn_switch_to_fmt">切换至 %1$s</string>
+    <string name="btn_download_engine_fmt">下载并安装 %1$s</string>
+    <string name="btn_uninstall_plugin">卸载插件</string>
+    <string name="dialog_switch_back_title_fmt">切换回 %1$s</string>
+    <string name="dialog_switch_back_message_fmt">将切换为 %1$s 内核并重启 Neo 浏览器。</string>
+    <string name="dialog_restart_now">立即切换并重启</string>
+    <string name="dialog_switch_to_title_fmt">切换至 %1$s</string>
+    <string name="dialog_switch_to_message_fmt">将启用 %1$s 内核并重启 Neo 浏览器。</string>
+    <string name="dialog_uninstall_title_fmt">卸载 %1$s 内核插件</string>
+    <string name="dialog_uninstall_message_fmt">卸载后将释放存储空间；若当前正在使用 %1$s，会先切换回 %2$s。</string>
+    <string name="dialog_uninstall_confirm">卸载</string>
+    <string name="plugin_url_title">GeckoView 插件 APK 下载地址</string>
+    <string name="plugin_url_save_download">保存并下载</string>
+    <string name="plugin_url_invalid">请输入有效的 http/https 地址</string>
+    <string name="downloading_ellipsis">正在下载...</string>
+    <string name="engine_connecting_download">正在连接下载 GeckoView 内核插件...</string>
+    <string name="engine_download_progress_fmt">下载中：%1$s MB / %2$s MB (%3$d%%)</string>
+    <string name="engine_download_failed_fmt">下载失败：%1$s，可点击“本地安装”或长按按钮修改地址</string>
+    <string name="network_error">网络异常</string>
+    <string name="whitelist_title">深色模式网页白名单</string>
+    <string name="whitelist_empty_message">暂未添加任何白名单域名。\n加入白名单的网站在深色模式下将保留原始网页配色。</string>
+    <string name="whitelist_add_domain">添加域名</string>
+    <string name="whitelist_close">关闭</string>
+    <string name="whitelist_item_fmt">%1$s（点击移除）</string>
+    <string name="whitelist_title_count_fmt">深色模式网页白名单 (%1$d)</string>
+    <string name="whitelist_removed_fmt">已移出白名单：%1$s</string>
+    <string name="whitelist_domain_hint">例如：github.com 或 zhihu.com</string>
+    <string name="whitelist_add_title">添加白名单域名</string>
+    <string name="whitelist_add">添加</string>
+    <string name="whitelist_added_fmt">已添加到白名单：%1$s</string>
+    <string name="whitelist_invalid">域名无效或已在白名单中</string>
 </resources>

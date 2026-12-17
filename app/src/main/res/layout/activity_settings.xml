@@ -17,7 +17,7 @@
         android:layout_height="wrap_content"
         android:paddingHorizontal="20dp"
         android:paddingBottom="8dp"
-        android:text="设置"
+        android:text="@string/settings_title"
         android:textColor="@color/neo_on_surface"
         android:textSize="26sp"
         android:textStyle="bold" />
@@ -40,7 +40,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:layout_marginBottom="8dp"
-                android:text="浏览器内核"
+                android:text="@string/section_engine"
                 android:textColor="@color/neo_on_surface_muted"
                 android:textSize="12sp"
                 android:textStyle="bold" />
@@ -131,7 +131,7 @@
                         android:minHeight="44dp"
                         android:paddingHorizontal="14dp"
                         android:paddingVertical="10dp"
-                        android:text="本地安装"
+                        android:text="@string/local_install"
                         android:textSize="13sp" />
                 </LinearLayout>
             </LinearLayout>
@@ -141,7 +141,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="6dp"
                 android:layout_marginBottom="8dp"
-                android:text="搜索与网页内核"
+                android:text="@string/section_general"
                 android:textColor="@color/neo_on_surface_muted"
                 android:textSize="12sp"
                 android:textStyle="bold" />
@@ -165,7 +165,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="默认搜索引擎"
+                        android:text="@string/default_search_engine"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="15sp" />
 
@@ -195,7 +195,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="浏览器标识"
+                        android:text="@string/browser_ua"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="15sp" />
 
@@ -223,7 +223,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="内置广告拦截"
+                        android:text="@string/adblock_builtin"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="15sp" />
 
@@ -248,7 +248,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="边缘左右滑动前进/后退"
+                        android:text="@string/edge_swipe_nav"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="15sp" />
 
@@ -273,7 +273,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="自适应深色模式"
+                        android:text="@string/adaptive_dark_mode"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="15sp" />
 
@@ -298,7 +298,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="强制网页深色模式"
+                        android:text="@string/force_dark_web"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="15sp" />
 
@@ -325,7 +325,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="深色模式网页白名单"
+                        android:text="@string/dark_whitelist"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="15sp" />
 
@@ -353,7 +353,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="长文自动弹出 AI 总结按钮"
+                        android:text="@string/ai_auto_prompt"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="15sp" />
 
@@ -378,7 +378,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="主页内核药丸"
+                        android:text="@string/home_pill_badge"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="15sp" />
 
@@ -386,6 +386,81 @@
                         android:id="@+id/swHomePillBadge"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="0.5dp"
+                    android:background="@color/neo_divider" />
+
+                <LinearLayout
+                    android:id="@+id/rowAppLanguage"
+                    android:layout_width="match_parent"
+                    android:layout_height="54dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/app_language"
+                        android:textColor="@color/neo_on_surface"
+                        android:textSize="15sp" />
+
+                    <TextView
+                        android:id="@+id/tvLanguageValue"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/lang_system"
+                        android:textColor="@color/neo_on_surface_muted"
+                        android:textSize="13sp" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="0.5dp"
+                    android:background="@color/neo_divider" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingTop="14dp"
+                    android:paddingBottom="10dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="@string/bottom_glass_opacity"
+                            android:textColor="@color/neo_on_surface"
+                            android:textSize="15sp" />
+
+                        <TextView
+                            android:id="@+id/tvGlassOpacityValue"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="80%"
+                            android:textColor="@color/neo_on_surface_muted"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+
+                    <com.google.android.material.slider.Slider
+                        android:id="@+id/sliderGlassOpacity"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:value="80.0"
+                        android:valueFrom="0.0"
+                        android:valueTo="100.0" />
                 </LinearLayout>
             </LinearLayout>
 
@@ -446,7 +521,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="CRT 扫描线效果"
+                        android:text="@string/matrix_crt"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="15sp" />
 
@@ -471,7 +546,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="Cyberpunk Glitch 故障艺术"
+                        android:text="@string/matrix_glitch"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="15sp" />
 
@@ -488,7 +563,7 @@
                 android:layout_marginStart="6dp"
                 android:layout_marginTop="20dp"
                 android:layout_marginBottom="8dp"
-                android:text="下载与网络"
+                android:text="@string/section_network"
                 android:textColor="@color/neo_on_surface_muted"
                 android:textSize="12sp"
                 android:textStyle="bold" />
@@ -510,7 +585,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="仅在 Wi-Fi 下下载文件"
+                        android:text="@string/wifi_only_dl"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="15sp" />
 
@@ -537,7 +612,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="默认并发下载线程数"
+                        android:text="@string/default_threads"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="15sp" />
 
@@ -557,7 +632,7 @@
                 android:layout_marginStart="6dp"
                 android:layout_marginTop="20dp"
                 android:layout_marginBottom="8dp"
-                android:text="隐私与清理"
+                android:text="@string/section_privacy"
                 android:textColor="@color/neo_on_surface_muted"
                 android:textSize="12sp"
                 android:textStyle="bold" />
@@ -578,7 +653,7 @@
                     android:insetBottom="0dp"
                     android:minHeight="44dp"
                     android:paddingVertical="10dp"
-                    android:text="清除网页缓存" />
+                    android:text="@string/clear_cache" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnClearCookies"
@@ -590,7 +665,7 @@
                     android:insetBottom="0dp"
                     android:minHeight="44dp"
                     android:paddingVertical="10dp"
-                    android:text="清除全部 Cookie 和站点数据"
+                    android:text="@string/clear_cookies"
                     android:textColor="@color/neo_danger" />
             </LinearLayout>
 
@@ -614,7 +689,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="检查更新"
+                        android:text="@string/check_update"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="15sp" />
 
@@ -622,7 +697,7 @@
                         android:id="@+id/tvUpdateStatus"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="已是最新版本"
+                        android:text="@string/up_to_date"
                         android:textColor="@color/neo_on_surface_muted"
                         android:textSize="13sp" />
                 </LinearLayout>
@@ -644,14 +719,14 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="版本特性"
+                        android:text="@string/changelog_entry"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="15sp" />
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="更新日志  ›"
+                        android:text="@string/changelog_arrow"
                         android:textColor="@color/neo_on_surface_muted"
                         android:textSize="13sp" />
                 </LinearLayout>
@@ -679,7 +754,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="关于 neo"
+                        android:text="@string/about_neo"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="15sp" />
 

@@ -1,0 +1,185 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">neo</string>
+    <string name="search_hint">Search or enter URL</string>
+    <string name="incognito_mode">Incognito</string>
+    <string name="incognito_badge">Incognito</string>
+    <string name="download_manager">Downloads</string>
+    <string name="extensions_title">Firefox Add-ons</string>
+    <string name="bookmarks_history">Bookmarks &amp; History</string>
+    <string name="settings_title">Settings</string>
+    <string name="about_title">About</string>
+    <string name="changelog_title">What\'s New</string>
+
+    <!-- Homepage -->
+    <string name="privacy_guard">Privacy Guard</string>
+    <string name="blocked_ads_fmt">%d ads blocked</string>
+    <string name="enabled_ext_fmt">%d enabled</string>
+    <string name="addon_store">Add-on Store</string>
+    <string name="bookmarks_history_short">Library</string>
+    <string name="detected_addon">Firefox Add-on Detected</string>
+    <string name="addon_install_hint">Tap to download and install into Neo Browser</string>
+    <string name="install_addon">Install</string>
+    <string name="ai_summarize">AI Summary</string>
+    <string name="find_in_page_hint">Find in page...</string>
+    <string name="clipboard_tag">Clipboard</string>
+    <string name="visit_action">Go →</string>
+    <string name="search_overlay_hint">Search or enter URL</string>
+    <string name="cancel">Cancel</string>
+    <string name="go_action">Go</string>
+    <string name="ai_title">AI Page Summary</string>
+    <string name="ai_extracting">Extracting page content...</string>
+    <string name="copy">Copy</string>
+    <string name="stop_summary">Stop</string>
+    <string name="retry_summary">Retry</string>
+
+    <!-- Grid Menu & Tab Switcher -->
+    <string name="chip_incognito">Incognito</string>
+    <string name="chip_dark_web">Dark Web</string>
+    <string name="chip_desktop">Desktop</string>
+    <string name="chip_adblock">Ad Block</string>
+    <string name="chip_no_image">No Images</string>
+    <string name="restore_closed">Reopen</string>
+    <string name="close_all">Close All</string>
+    <string name="new_incognito_tab">New Incognito</string>
+    <string name="new_tab_plus">+ New Tab</string>
+    <string name="new_tab_title">New Tab</string>
+    <string name="incognito_tag">Private</string>
+    <string name="current_tag">Active</string>
+    <string name="popup_title">Extension Popup</string>
+    <string name="settings_short">Options</string>
+
+    <!-- Settings -->
+    <string name="section_engine">Browser Engine</string>
+    <string name="section_general">Search &amp; Rendering</string>
+    <string name="section_appearance">Appearance &amp; Language</string>
+    <string name="section_network">Downloads &amp; Network</string>
+    <string name="section_privacy">Privacy &amp; Storage</string>
+    <string name="local_install">Local APK</string>
+    <string name="uninstall_plugin">Uninstall</string>
+    <string name="default_search_engine">Search Engine</string>
+    <string name="browser_ua">User-Agent</string>
+    <string name="adblock_builtin">Built-in Ad Blocker</string>
+    <string name="edge_swipe_nav">Edge Swipe Navigation</string>
+    <string name="adaptive_dark_mode">Adaptive Dark Mode</string>
+    <string name="force_dark_web">Force Dark Web Pages</string>
+    <string name="dark_whitelist">Dark Mode Whitelist</string>
+    <string name="ai_auto_prompt">Auto AI Summary Button</string>
+    <string name="home_pill_badge">Homepage Engine Pill</string>
+    <string name="bottom_glass_opacity">Bottom Bar Glass Opacity</string>
+    <string name="app_language">Language</string>
+    <string name="lang_system">Follow System</string>
+    <string name="lang_zh">简体中文</string>
+    <string name="lang_en">English</string>
+    <string name="matrix_crt">CRT Scanlines</string>
+    <string name="matrix_glitch">Cyberpunk Glitch Art</string>
+    <string name="wifi_only_dl">Wi-Fi Only Downloads</string>
+    <string name="default_threads">Download Threads</string>
+    <string name="clear_cache">Clear Page Cache</string>
+    <string name="clear_cookies">Clear All Cookies &amp; Site Data</string>
+    <string name="check_update">Check for Updates</string>
+    <string name="up_to_date">Up to date</string>
+    <string name="changelog_entry">What\'s New</string>
+    <string name="changelog_arrow">Changelog  ›</string>
+    <string name="about_neo">About neo</string>
+
+    <!-- About -->
+    <string name="author_label">Author</string>
+    <string name="build_time_label">Build Time</string>
+    <string name="build_env_label">Environment</string>
+
+    <!-- Bookmarks / History / Downloads / Extensions -->
+    <string name="tab_bookmarks">Bookmarks</string>
+    <string name="tab_history">History</string>
+    <string name="search_bh_hint">Search title or URL...</string>
+    <string name="search_history_hint">Search history keywords, title, or URL...</string>
+    <string name="clear">Clear</string>
+    <string name="empty_records">No items yet</string>
+    <string name="tab_all">All</string>
+    <string name="tab_downloading">Active</string>
+    <string name="tab_completed">Done</string>
+    <string name="empty_downloads">No downloads</string>
+    <string name="import_local_xpi">Import .xpi</string>
+    <string name="browse_amo">Firefox Add-ons</string>
+    <string name="empty_extensions">No extensions installed</string>
+    <string name="ext_log">Log</string>
+    <string name="ext_open_panel">Open</string>
+    <string name="ext_uninstall">Remove</string>
+    <string name="install_as_addon">Install as Firefox Add-on</string>
+    <string name="open_file">Open File</string>
+    <string name="new_download_title">New Download</string>
+    <string name="probing_file">Inspecting file...</string>
+    <string name="filename_hint">Filename</string>
+    <string name="concurrent_threads">Threads</string>
+    <string name="download_now">Download</string>
+
+    <!-- Pill interaction & Matrix quotes -->
+    <string name="pill_hide_title">Hide Home Pill Icon</string>
+    <string name="pill_hide_message">Hide the pill icon on the homepage? You can show it again in Settings.</string>
+    <string name="pill_hide_confirm">Hide</string>
+    <string name="adblock_toast_on">Ad blocking enabled</string>
+    <string name="adblock_toast_off">Ad blocking disabled</string>
+    <string name="home_incognito_title">Incognito · Search or type URL</string>
+    <string name="pill_quote_1">I know kung fu.</string>
+    <string name="pill_quote_2">Welcome to the real world.</string>
+    <string name="pill_quote_3">The Matrix is everywhere.</string>
+    <string name="pill_quote_4">Free your mind.</string>
+    <string name="pill_quote_5">Do not try to bend the spoon.</string>
+    <string name="pill_quote_6">There is no spoon.</string>
+    <string name="pill_quote_7">Guns. Lots of guns.</string>
+    <string name="pill_quote_8">Déjà vu.</string>
+
+    <!-- AI summary -->
+    <string name="ai_no_content">Could not extract page content</string>
+    <string name="ai_summarizing_fmt">Summarizing with %1$s (tap stop anytime)...</string>
+    <string name="ai_done_fmt">%1$s summary complete</string>
+    <string name="ai_retry">Retry</string>
+
+    <!-- Settings misc -->
+    <string name="whitelist_count_fmt">%1$d</string>
+    <string name="threads_fmt">%1$d threads</string>
+    <string name="cache_cleared">Web cache cleared</string>
+    <string name="clear_cookies_title">Clear All Cookies</string>
+    <string name="clear_cookies_message">This will sign you out of all websites. Continue?</string>
+    <string name="clear_cookies_confirm">Clear</string>
+    <string name="cookies_cleared">All cookies and site data cleared</string>
+    <string name="update_available_fmt">New version v%1$s available</string>
+
+    <!-- Engine card & plugin dialogs -->
+    <string name="engine_current_fmt">Current engine: %1$s</string>
+    <string name="engine_status_enabled_fmt">Enabled · v%1$s</string>
+    <string name="engine_status_installed_fmt">Installed · v%1$s</string>
+    <string name="engine_status_not_installed">Not installed</string>
+    <string name="btn_switch_back_fmt">Switch back to %1$s</string>
+    <string name="btn_switch_to_fmt">Switch to %1$s</string>
+    <string name="btn_download_engine_fmt">Download &amp; install %1$s</string>
+    <string name="btn_uninstall_plugin">Uninstall plugin</string>
+    <string name="dialog_switch_back_title_fmt">Switch back to %1$s</string>
+    <string name="dialog_switch_back_message_fmt">Neo will switch to the %1$s engine and restart.</string>
+    <string name="dialog_restart_now">Switch &amp; restart</string>
+    <string name="dialog_switch_to_title_fmt">Switch to %1$s</string>
+    <string name="dialog_switch_to_message_fmt">The %1$s engine will be enabled and Neo will restart.</string>
+    <string name="dialog_uninstall_title_fmt">Uninstall %1$s engine plugin</string>
+    <string name="dialog_uninstall_message_fmt">Uninstalling frees storage. If %1$s is currently in use, Neo will switch back to %2$s first.</string>
+    <string name="dialog_uninstall_confirm">Uninstall</string>
+    <string name="plugin_url_title">GeckoView plugin APK download URL</string>
+    <string name="plugin_url_save_download">Save &amp; download</string>
+    <string name="plugin_url_invalid">Please enter a valid http/https URL</string>
+    <string name="downloading_ellipsis">Downloading...</string>
+    <string name="engine_connecting_download">Connecting to download the GeckoView engine plugin...</string>
+    <string name="engine_download_progress_fmt">Downloading: %1$s MB / %2$s MB (%3$d%%)</string>
+    <string name="engine_download_failed_fmt">Download failed: %1$s. Tap "Install locally" or long-press the button to change the URL.</string>
+    <string name="network_error">network error</string>
+    <string name="whitelist_title">Dark Mode Web Whitelist</string>
+    <string name="whitelist_empty_message">No domains whitelisted yet.\nWhitelisted sites keep their original colors in dark mode.</string>
+    <string name="whitelist_add_domain">Add domain</string>
+    <string name="whitelist_close">Close</string>
+    <string name="whitelist_item_fmt">%1$s (tap to remove)</string>
+    <string name="whitelist_title_count_fmt">Dark Mode Whitelist (%1$d)</string>
+    <string name="whitelist_removed_fmt">Removed from whitelist: %1$s</string>
+    <string name="whitelist_domain_hint">e.g. github.com or example.com</string>
+    <string name="whitelist_add_title">Add whitelist domain</string>
+    <string name="whitelist_add">Add</string>
+    <string name="whitelist_added_fmt">Added to whitelist: %1$s</string>
+    <string name="whitelist_invalid">Invalid domain or already whitelisted</string>
+</resources>

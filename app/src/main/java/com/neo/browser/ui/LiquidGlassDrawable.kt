@@ -13,17 +13,18 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
+import kotlin.math.roundToInt
 
 /**
- * Multi-layered translucent Liquid Glass surface with upper specular sheen and diagonal
- * refractive rim lighting, adaptive light/dark glass contrast, zero drop shadow, and
- * Matrix Mode obsidian-emerald styling.
+ * Multi-layered translucent Liquid Glass surface with continuous opacity control (0-100%),
+ * upper specular sheen, diagonal refractive rim lighting, and Matrix Mode fallback.
  */
 class LiquidGlassDrawable(
     private val context: Context,
     private val cornerDp: Float = 28f,
     private val isInnerPill: Boolean = false,
-    private val isMatrixTheme: Boolean = false
+    private val isMatrixTheme: Boolean = false,
+    private val opacityPercent: Int = 80
 ) : Drawable() {
 
     private val density = context.resources.displayMetrics.density
@@ -43,6 +44,11 @@ class LiquidGlassDrawable(
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = strokePx
+    }
+
+    private fun scaleAlpha(baseAlpha: Int, minFactor: Float = 0f): Int {
+        val t = (opacityPercent.coerceIn(0, 100) / 100f).coerceAtLeast(minFactor)
+        return (baseAlpha * t).roundToInt().coerceIn(0, 255)
     }
 
     override fun onBoundsChange(bounds: Rect) {
@@ -73,98 +79,98 @@ class LiquidGlassDrawable(
         val (fillColors, sheenColors, rimColors) = when {
             isMatrixTheme && isInnerPill -> Triple(
                 intArrayOf(
-                    Color.argb(210, 12, 46, 26),
-                    Color.argb(190, 7, 30, 17),
-                    Color.argb(206, 10, 40, 22)
+                    Color.argb(scaleAlpha(235), 12, 46, 26),
+                    Color.argb(scaleAlpha(212), 7, 30, 17),
+                    Color.argb(scaleAlpha(230), 10, 40, 22)
                 ),
                 intArrayOf(
-                    Color.argb(48, 0, 255, 102),
+                    Color.argb(scaleAlpha(55), 0, 255, 102),
                     Color.argb(0, 0, 255, 102)
                 ),
                 intArrayOf(
-                    Color.argb(150, 0, 255, 102),
-                    Color.argb(54, 0, 196, 82),
-                    Color.argb(115, 0, 255, 102)
+                    Color.argb(scaleAlpha(185, 0.25f), 0, 255, 102),
+                    Color.argb(scaleAlpha(75, 0.25f), 0, 196, 82),
+                    Color.argb(scaleAlpha(145, 0.25f), 0, 255, 102)
                 )
             )
             isMatrixTheme -> Triple(
                 intArrayOf(
-                    Color.argb(232, 7, 30, 17),
-                    Color.argb(218, 4, 20, 11),
-                    Color.argb(230, 6, 26, 15)
+                    Color.argb(scaleAlpha(255), 7, 30, 17),
+                    Color.argb(scaleAlpha(242), 4, 20, 11),
+                    Color.argb(scaleAlpha(255), 6, 26, 15)
                 ),
                 intArrayOf(
-                    Color.argb(56, 0, 255, 102),
+                    Color.argb(scaleAlpha(64), 0, 255, 102),
                     Color.argb(0, 0, 255, 102)
                 ),
                 intArrayOf(
-                    Color.argb(185, 0, 255, 102),
-                    Color.argb(68, 0, 176, 72),
-                    Color.argb(145, 0, 255, 102)
+                    Color.argb(scaleAlpha(215, 0.30f), 0, 255, 102),
+                    Color.argb(scaleAlpha(90, 0.30f), 0, 176, 72),
+                    Color.argb(scaleAlpha(175, 0.30f), 0, 255, 102)
                 )
             )
             dark && isInnerPill -> Triple(
                 intArrayOf(
-                    Color.argb(205, 42, 48, 58),
-                    Color.argb(186, 33, 38, 47),
-                    Color.argb(204, 40, 45, 55)
+                    Color.argb(scaleAlpha(235), 42, 48, 58),
+                    Color.argb(scaleAlpha(212), 33, 38, 47),
+                    Color.argb(scaleAlpha(232), 40, 45, 55)
                 ),
                 intArrayOf(
-                    Color.argb(38, 255, 255, 255),
+                    Color.argb(scaleAlpha(45), 255, 255, 255),
                     Color.argb(0, 255, 255, 255)
                 ),
                 intArrayOf(
-                    Color.argb(112, 255, 255, 255),
-                    Color.argb(42, 130, 145, 165),
-                    Color.argb(88, 255, 255, 255)
+                    Color.argb(scaleAlpha(135, 0.28f), 255, 255, 255),
+                    Color.argb(scaleAlpha(58, 0.25f), 130, 145, 165),
+                    Color.argb(scaleAlpha(108, 0.28f), 255, 255, 255)
                 )
             )
             dark -> Triple(
                 intArrayOf(
-                    Color.argb(234, 30, 34, 42),
-                    Color.argb(218, 23, 27, 34),
-                    Color.argb(232, 28, 32, 40)
+                    Color.argb(scaleAlpha(255), 30, 34, 42),
+                    Color.argb(scaleAlpha(245), 23, 27, 34),
+                    Color.argb(scaleAlpha(255), 28, 32, 40)
                 ),
                 intArrayOf(
-                    Color.argb(44, 255, 255, 255),
+                    Color.argb(scaleAlpha(52), 255, 255, 255),
                     Color.argb(0, 255, 255, 255)
                 ),
                 intArrayOf(
-                    Color.argb(128, 255, 255, 255),
-                    Color.argb(48, 120, 132, 150),
-                    Color.argb(96, 255, 255, 255)
+                    Color.argb(scaleAlpha(155, 0.30f), 255, 255, 255),
+                    Color.argb(scaleAlpha(64, 0.25f), 120, 132, 150),
+                    Color.argb(scaleAlpha(118, 0.30f), 255, 255, 255)
                 )
             )
             isInnerPill -> Triple(
                 intArrayOf(
-                    Color.argb(185, 234, 239, 247),
-                    Color.argb(165, 224, 230, 241),
-                    Color.argb(184, 244, 247, 252)
+                    Color.argb(scaleAlpha(220), 234, 239, 247),
+                    Color.argb(scaleAlpha(196), 224, 230, 241),
+                    Color.argb(scaleAlpha(218), 244, 247, 252)
                 ),
                 intArrayOf(
-                    Color.argb(96, 255, 255, 255),
+                    Color.argb(scaleAlpha(108), 255, 255, 255),
                     Color.argb(0, 255, 255, 255)
                 ),
                 intArrayOf(
-                    Color.argb(210, 255, 255, 255),
-                    Color.argb(96, 160, 172, 190),
-                    Color.argb(175, 255, 255, 255)
+                    Color.argb(scaleAlpha(220, 0.30f), 255, 255, 255),
+                    Color.argb(scaleAlpha(122, 0.28f), 160, 172, 190),
+                    Color.argb(scaleAlpha(192, 0.30f), 255, 255, 255)
                 )
             )
             else -> Triple(
                 intArrayOf(
-                    Color.argb(236, 252, 253, 255),
-                    Color.argb(214, 238, 242, 249),
-                    Color.argb(232, 248, 250, 255)
+                    Color.argb(scaleAlpha(255), 252, 253, 255),
+                    Color.argb(scaleAlpha(242), 238, 242, 249),
+                    Color.argb(scaleAlpha(255), 248, 250, 255)
                 ),
                 intArrayOf(
-                    Color.argb(132, 255, 255, 255),
+                    Color.argb(scaleAlpha(142), 255, 255, 255),
                     Color.argb(0, 255, 255, 255)
                 ),
                 intArrayOf(
-                    Color.argb(245, 255, 255, 255),
-                    Color.argb(118, 172, 184, 202),
-                    Color.argb(215, 255, 255, 255)
+                    Color.argb(scaleAlpha(245, 0.35f), 255, 255, 255),
+                    Color.argb(scaleAlpha(138, 0.32f), 162, 175, 195),
+                    Color.argb(scaleAlpha(220, 0.35f), 255, 255, 255)
                 )
             )
         }

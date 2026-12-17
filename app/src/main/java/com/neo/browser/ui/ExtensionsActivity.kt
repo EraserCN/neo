@@ -59,6 +59,7 @@ class ExtensionsActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ThemeAccentHelper.applyEngineAccentTheme(this)
         enableEdgeToEdge()
         binding = ActivityExtensionsBinding.inflate(layoutInflater)
         setContentView(binding.root)

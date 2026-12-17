@@ -5,6 +5,7 @@
         <item name="colorOnPrimary">@color/neo_on_primary</item>
         <item name="colorPrimaryContainer">@color/neo_primary_container</item>
         <item name="colorOnPrimaryContainer">@color/neo_on_primary_container</item>
+        <item name="neoAccent">@color/neo_primary</item>
         <item name="colorSecondary">@color/neo_secondary</item>
         <item name="android:colorBackground">@color/neo_surface</item>
         <item name="colorSurface">@color/neo_surface_card</item>
@@ -13,6 +14,16 @@
         <item name="colorOnSurfaceVariant">@color/neo_on_surface_muted</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <!-- Bluepill (System WebView) engine accent overlay: swaps the red accent for blue.
+         Applied per-activity in onCreate; Matrix Mode keeps its own palette. -->
+    <style name="ThemeOverlay.Neo.BluePill" parent="">
+        <item name="neoAccent">@color/neo_secondary</item>
+        <item name="colorPrimary">@color/neo_secondary</item>
+        <item name="colorOnPrimary">@color/neo_on_primary</item>
+        <item name="colorPrimaryContainer">@color/neo_secondary_container</item>
+        <item name="colorOnPrimaryContainer">@color/neo_on_secondary_container</item>
     </style>
 
     <style name="NeoBottomSheetDialog" parent="ThemeOverlay.Material3.BottomSheetDialog">

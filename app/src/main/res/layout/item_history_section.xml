@@ -14,7 +14,7 @@
         android:layout_height="wrap_content"
         android:layout_weight="1"
         android:text="今天 · 下午"
-        android:textColor="@color/neo_primary"
+        android:textColor="?attr/neoAccent"
         android:textSize="12sp"
         android:textStyle="bold" />
 

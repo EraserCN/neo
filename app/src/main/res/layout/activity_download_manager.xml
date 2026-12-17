@@ -18,7 +18,7 @@
         android:layout_height="wrap_content"
         android:paddingHorizontal="20dp"
         android:paddingBottom="10dp"
-        android:text="下载管理"
+        android:text="@string/download_manager"
         android:textColor="@color/neo_on_surface"
         android:textSize="26sp"
         android:textStyle="bold" />
@@ -44,17 +44,17 @@
         <com.google.android.material.tabs.TabItem
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="全部" />
+            android:text="@string/tab_all" />
 
         <com.google.android.material.tabs.TabItem
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="下载中" />
+            android:text="@string/tab_downloading" />
 
         <com.google.android.material.tabs.TabItem
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="已完成" />
+            android:text="@string/tab_completed" />
     </com.google.android.material.tabs.TabLayout>
 
     <HorizontalScrollView
@@ -175,7 +175,7 @@
             android:layout_height="wrap_content"
             android:layout_gravity="center"
             android:gravity="center"
-            android:text="暂无下载任务"
+            android:text="@string/empty_downloads"
             android:textColor="@color/neo_on_surface_muted"
             android:textSize="14sp"
             android:visibility="gone" />

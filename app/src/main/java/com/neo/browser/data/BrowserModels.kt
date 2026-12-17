@@ -5,14 +5,17 @@ import java.util.UUID
 enum class SearchEngine(
     val id: String,
     val displayName: String,
+    val englishName: String,
     val searchUrlTemplate: String,
     val shortLabel: String
 ) {
-    BAIDU("baidu", "百度", "https://www.baidu.com/s?wd=%s", "百"),
-    BING("bing", "必应", "https://cn.bing.com/search?q=%s", "必"),
-    GOOGLE("google", "Google", "https://www.google.com/search?q=%s", "G"),
-    SOGOU("sogou", "搜狗", "https://wap.sogou.com/web/searchList.jsp?keyword=%s", "搜"),
-    DUCKDUCKGO("duckduckgo", "DuckDuckGo", "https://duckduckgo.com/?q=%s", "D");
+    BAIDU("baidu", "百度", "Baidu", "https://www.baidu.com/s?wd=%s", "百"),
+    BING("bing", "必应", "Bing", "https://cn.bing.com/search?q=%s", "必"),
+    GOOGLE("google", "Google", "Google", "https://www.google.com/search?q=%s", "G"),
+    SOGOU("sogou", "搜狗", "Sogou", "https://wap.sogou.com/web/searchList.jsp?keyword=%s", "搜"),
+    DUCKDUCKGO("duckduckgo", "DuckDuckGo", "DuckDuckGo", "https://duckduckgo.com/?q=%s", "D");
+
+    fun label(isEnglish: Boolean): String = if (isEnglish) englishName else displayName
 
     companion object {
         fun fromId(id: String?): SearchEngine =
@@ -23,24 +26,30 @@ enum class SearchEngine(
 enum class UserAgentPreset(
     val id: String,
     val displayName: String,
+    val englishName: String,
     val userAgent: String?
 ) {
-    ANDROID("android", "默认手机", null),
+    ANDROID("android", "默认手机", "Mobile Android", null),
     DESKTOP(
         "desktop",
         "桌面版 Chrome",
+        "Desktop Chrome",
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     ),
     IPHONE(
         "iphone",
+        "iPhone Safari",
         "iPhone Safari",
         "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
     ),
     FIREFOX_ANDROID(
         "firefox_android",
         "Firefox Android",
+        "Firefox Android",
         "Mozilla/5.0 (Android 14; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0"
     );
+
+    fun label(isEnglish: Boolean): String = if (isEnglish) englishName else displayName
 
     companion object {
         fun fromId(id: String?): UserAgentPreset =
@@ -89,6 +98,8 @@ data class BrowserSettings(
     val javaScriptEnabled: Boolean = true,
     val aiAutoPromptEnabled: Boolean = true,
     val showHomePillBadge: Boolean = true,
+    val bottomBarGlassOpacity: Int = 80,
+    val appLanguage: String = "system",
     val matrixThemeEnabled: Boolean = false,
     val matrixCrtEnabled: Boolean = true,
     val matrixGlitchEnabled: Boolean = true

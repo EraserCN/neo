@@ -18,6 +18,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.neo.browser.NeoApp
 import com.neo.browser.R
 import com.neo.browser.browser.DarkReaderEngine
+import com.neo.browser.data.LocaleHelper
 import com.neo.browser.data.SearchEngine
 import com.neo.browser.data.UserAgentPreset
 import com.neo.browser.databinding.ActivitySettingsBinding
@@ -66,6 +67,7 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ThemeAccentHelper.applyEngineAccentTheme(this)
         enableEdgeToEdge()
         binding = ActivitySettingsBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -80,22 +82,38 @@ class SettingsActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             repo.settings.collectLatest { s ->
-                binding.tvSearchEngineValue.text = SearchEngine.fromId(s.searchEngineId).displayName
-                binding.tvUserAgentValue.text = UserAgentPreset.fromId(s.userAgentPresetId).displayName
+                val isEn = LocaleHelper.isEnglish(this@SettingsActivity)
+                binding.tvSearchEngineValue.text = SearchEngine.fromId(s.searchEngineId).label(isEn)
+                binding.tvUserAgentValue.text = UserAgentPreset.fromId(s.userAgentPresetId).label(isEn)
                 binding.swAdBlock.isChecked = s.adBlockEnabled
                 binding.swEdgeSwipe.isChecked = s.edgeSwipeNavigation
                 binding.swAdaptiveDark.isChecked = s.adaptiveDarkModeEnabled
                 binding.swDarkWeb.isChecked = s.forceDarkWeb
-                binding.tvDarkWhitelistCount.text = "${s.darkModeWhitelist.size} 个"
+                binding.tvDarkWhitelistCount.text = getString(R.string.whitelist_count_fmt, s.darkModeWhitelist.size)
                 binding.swAiAutoPrompt.isChecked = s.aiAutoPromptEnabled
                 binding.swHomePillBadge.isChecked = s.showHomePillBadge
+                binding.tvLanguageValue.text = when (s.appLanguage) {
+                    "en" -> getString(R.string.lang_en)
+                    "zh" -> getString(R.string.lang_zh)
+                    else -> getString(R.string.lang_system)
+                }
+                val glassTarget = s.bottomBarGlassOpacity.toFloat()
+                if (kotlin.math.abs(binding.sliderGlassOpacity.value - glassTarget) > 0.5f) {
+                    binding.sliderGlassOpacity.value = glassTarget
+                }
+                binding.tvGlassOpacityValue.text = "${s.bottomBarGlassOpacity}%"
+                ThemeAccentHelper.styleSlider(
+                    binding.sliderGlassOpacity,
+                    s.matrixThemeEnabled,
+                    ThemeAccentHelper.resolveAccentColor(this@SettingsActivity, app)
+                )
                 binding.swMatrixTheme.isChecked = s.matrixThemeEnabled
                 binding.swMatrixCrt.isChecked = s.matrixCrtEnabled
                 binding.swMatrixGlitch.isChecked = s.matrixGlitchEnabled
                 binding.swMatrixCrt.isEnabled = s.matrixThemeEnabled
                 binding.swMatrixGlitch.isEnabled = s.matrixThemeEnabled
                 binding.swWifiOnly.isChecked = s.wifiOnlyDownload
-                binding.tvThreadsValue.text = "${s.defaultDownloadThreads} 线程"
+                binding.tvThreadsValue.text = getString(R.string.threads_fmt, s.defaultDownloadThreads)
                 MatrixThemeManager.applySubActivityTheme(
                     binding.root,
                     s.matrixThemeEnabled,
@@ -108,10 +126,11 @@ class SettingsActivity : AppCompatActivity() {
 
         binding.rowSearchEngine.setOnClickListener {
             val engines = SearchEngine.entries
-            val labels = engines.map { it.displayName }.toTypedArray()
+            val isEn = LocaleHelper.isEnglish(this)
+            val labels = engines.map { it.label(isEn) }.toTypedArray()
             val curIdx = engines.indexOf(SearchEngine.fromId(repo.settings.value.searchEngineId))
             MaterialAlertDialogBuilder(this)
-                .setTitle("默认搜索引擎")
+                .setTitle(R.string.default_search_engine)
                 .setSingleChoiceItems(labels, curIdx) { d, which ->
                     repo.updateSettings { it.copy(searchEngineId = engines[which].id) }
                     d.dismiss()
@@ -121,10 +140,11 @@ class SettingsActivity : AppCompatActivity() {
 
         binding.rowUserAgent.setOnClickListener {
             val presets = UserAgentPreset.entries
-            val labels = presets.map { it.displayName }.toTypedArray()
+            val isEn = LocaleHelper.isEnglish(this)
+            val labels = presets.map { it.label(isEn) }.toTypedArray()
             val curIdx = presets.indexOf(UserAgentPreset.fromId(repo.settings.value.userAgentPresetId))
             MaterialAlertDialogBuilder(this)
-                .setTitle("浏览器标识")
+                .setTitle(R.string.browser_ua)
                 .setSingleChoiceItems(labels, curIdx) { d, which ->
                     repo.updateSettings { it.copy(userAgentPresetId = presets[which].id) }
                     d.dismiss()
@@ -161,6 +181,33 @@ class SettingsActivity : AppCompatActivity() {
                 repo.updateSettings { it.copy(showHomePillBadge = checked) }
             }
         }
+        binding.rowAppLanguage.setOnClickListener {
+            val options = arrayOf(
+                getString(R.string.lang_system),
+                getString(R.string.lang_zh),
+                getString(R.string.lang_en)
+            )
+            val codes = arrayOf("system", "zh", "en")
+            val curIdx = codes.indexOf(repo.settings.value.appLanguage).coerceAtLeast(0)
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.app_language)
+                .setSingleChoiceItems(options, curIdx) { d, which ->
+                    val code = codes[which]
+                    if (repo.settings.value.appLanguage != code) {
+                        repo.updateSettings { it.copy(appLanguage = code) }
+                        LocaleHelper.applyAppLanguage(code)
+                    }
+                    d.dismiss()
+                }
+                .show()
+        }
+        binding.sliderGlassOpacity.addOnChangeListener { _, value, _ ->
+            val pct = value.toInt()
+            binding.tvGlassOpacityValue.text = "$pct%"
+            if (repo.settings.value.bottomBarGlassOpacity != pct) {
+                repo.updateSettings { it.copy(bottomBarGlassOpacity = pct) }
+            }
+        }
         binding.swMatrixTheme.setOnCheckedChangeListener { _, checked ->
             if (repo.settings.value.matrixThemeEnabled != checked) {
                 repo.updateSettings { it.copy(matrixThemeEnabled = checked) }
@@ -179,10 +226,10 @@ class SettingsActivity : AppCompatActivity() {
 
         binding.rowDownloadThreads.setOnClickListener {
             val counts = arrayOf(1, 2, 4, 8)
-            val labels = counts.map { "$it 线程" }.toTypedArray()
+            val labels = counts.map { getString(R.string.threads_fmt, it) }.toTypedArray()
             val cur = counts.indexOf(repo.settings.value.defaultDownloadThreads).coerceAtLeast(0)
             MaterialAlertDialogBuilder(this)
-                .setTitle("默认并发下载线程数")
+                .setTitle(R.string.default_threads)
                 .setSingleChoiceItems(labels, cur) { d, which ->
                     repo.updateSettings { it.copy(defaultDownloadThreads = counts[which]) }
                     d.dismiss()
@@ -197,21 +244,21 @@ class SettingsActivity : AppCompatActivity() {
             }
             app.geckoRuntime?.clearCache(this)
             cacheDir.deleteRecursively()
-            Toast.makeText(this, "已清除网页缓存", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.cache_cleared, Toast.LENGTH_SHORT).show()
         }
 
         binding.btnClearCookies.setOnClickListener {
             MaterialAlertDialogBuilder(this)
-                .setTitle("清除全部 Cookie")
-                .setMessage("这将退出所有已登录网站，确定继续吗？")
-                .setPositiveButton("确定清除") { _, _ ->
+                .setTitle(R.string.clear_cookies_title)
+                .setMessage(R.string.clear_cookies_message)
+                .setPositiveButton(R.string.clear_cookies_confirm) { _, _ ->
                     CookieManager.getInstance().removeAllCookies(null)
                     CookieManager.getInstance().flush()
                     WebStorage.getInstance().deleteAllData()
                     app.geckoRuntime?.clearCookies(this)
-                    Toast.makeText(this, "已清除全部 Cookie 和站点数据", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, R.string.cookies_cleared, Toast.LENGTH_SHORT).show()
                 }
-                .setNegativeButton("取消", null)
+                .setNegativeButton(R.string.cancel, null)
                 .show()
         }
 
@@ -234,8 +281,8 @@ class SettingsActivity : AppCompatActivity() {
             val res = withContext(Dispatchers.IO) { OtaUpdateManager.checkForUpdate(this@SettingsActivity) }
             if (!isFinishing && !isDestroyed) {
                 binding.tvUpdateStatus.text = when (res) {
-                    is OtaUpdateManager.CheckResult.Available -> "发现新版本 v${res.plan.versionName}"
-                    else -> "已是最新版本"
+                    is OtaUpdateManager.CheckResult.Available -> getString(R.string.update_available_fmt, res.plan.versionName)
+                    else -> getString(R.string.up_to_date)
                 }
             }
         }
@@ -264,44 +311,44 @@ class SettingsActivity : AppCompatActivity() {
         val list = repo.settings.value.darkModeWhitelist
         if (list.isEmpty()) {
             MaterialAlertDialogBuilder(this)
-                .setTitle("深色模式网页白名单")
-                .setMessage("暂未添加任何白名单域名。\n加入白名单的网站在深色模式下将保留原始网页配色。")
-                .setPositiveButton("添加域名") { _, _ -> promptAddWhitelistDomain(repo) }
-                .setNegativeButton("关闭", null)
+                .setTitle(R.string.whitelist_title)
+                .setMessage(R.string.whitelist_empty_message)
+                .setPositiveButton(R.string.whitelist_add_domain) { _, _ -> promptAddWhitelistDomain(repo) }
+                .setNegativeButton(R.string.whitelist_close, null)
                 .show()
         } else {
-            val items = list.map { "$it  （点击移除）" }.toTypedArray()
+            val items = list.map { getString(R.string.whitelist_item_fmt, it) }.toTypedArray()
             MaterialAlertDialogBuilder(this)
-                .setTitle("深色模式网页白名单 (${list.size})")
+                .setTitle(getString(R.string.whitelist_title_count_fmt, list.size))
                 .setItems(items) { _, which ->
                     val target = list[which]
                     repo.removeDarkWhitelist(target)
-                    Toast.makeText(this, "已移出白名单：$target", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, getString(R.string.whitelist_removed_fmt, target), Toast.LENGTH_SHORT).show()
                 }
-                .setPositiveButton("添加域名") { _, _ -> promptAddWhitelistDomain(repo) }
-                .setNegativeButton("关闭", null)
+                .setPositiveButton(R.string.whitelist_add_domain) { _, _ -> promptAddWhitelistDomain(repo) }
+                .setNegativeButton(R.string.whitelist_close, null)
                 .show()
         }
     }
 
     private fun promptAddWhitelistDomain(repo: com.neo.browser.data.BrowserRepository) {
         val input = EditText(this).apply {
-            hint = "例如：github.com 或 zhihu.com"
+            hint = getString(R.string.whitelist_domain_hint)
             setPadding(48, 32, 48, 32)
             isSingleLine = true
         }
         MaterialAlertDialogBuilder(this)
-            .setTitle("添加白名单域名")
+            .setTitle(R.string.whitelist_add_title)
             .setView(input)
-            .setPositiveButton("添加") { _, _ ->
+            .setPositiveButton(R.string.whitelist_add) { _, _ ->
                 val raw = input.text?.toString().orEmpty().trim()
                 if (repo.addDarkWhitelist(raw)) {
-                    Toast.makeText(this, "已添加到白名单：${repo.extractHost(raw)}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, getString(R.string.whitelist_added_fmt, repo.extractHost(raw)), Toast.LENGTH_SHORT).show()
                 } else {
-                    Toast.makeText(this, "域名无效或已在白名单中", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, R.string.whitelist_invalid, Toast.LENGTH_SHORT).show()
                 }
             }
-            .setNegativeButton("取消", null)
+            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
@@ -335,23 +382,23 @@ class SettingsActivity : AppCompatActivity() {
             val webViewName = if (matrix) "Bluepill" else "System WebView"
             if (active == EngineType.GECKO) {
                 MaterialAlertDialogBuilder(this)
-                    .setTitle("切换回 $webViewName")
-                    .setMessage("将切换为 $webViewName 内核并重启 Neo 浏览器。")
-                    .setPositiveButton("立即切换并重启") { _, _ ->
+                    .setTitle(getString(R.string.dialog_switch_back_title_fmt, webViewName))
+                    .setMessage(getString(R.string.dialog_switch_back_message_fmt, webViewName))
+                    .setPositiveButton(R.string.dialog_restart_now) { _, _ ->
                         GeckoPluginLoader.setPreferredEngine(this, EngineType.WEBVIEW)
                         GeckoPluginLoader.restartApp(this)
                     }
-                    .setNegativeButton("取消", null)
+                    .setNegativeButton(R.string.cancel, null)
                     .show()
             } else if (GeckoPluginLoader.isPluginInstalled(this)) {
                 MaterialAlertDialogBuilder(this)
-                    .setTitle("切换至 $geckoName 内核")
-                    .setMessage("将启用 $geckoName 内核并重启 Neo 浏览器。")
-                    .setPositiveButton("立即切换并重启") { _, _ ->
+                    .setTitle(getString(R.string.dialog_switch_to_title_fmt, geckoName))
+                    .setMessage(getString(R.string.dialog_switch_to_message_fmt, geckoName))
+                    .setPositiveButton(R.string.dialog_restart_now) { _, _ ->
                         GeckoPluginLoader.setPreferredEngine(this, EngineType.GECKO)
                         GeckoPluginLoader.restartApp(this)
                     }
-                    .setNegativeButton("取消", null)
+                    .setNegativeButton(R.string.cancel, null)
                     .show()
             } else {
                 startDownloadAndInstallPlugin(GeckoPluginLoader.getPluginDownloadUrl(this))
@@ -374,9 +421,9 @@ class SettingsActivity : AppCompatActivity() {
             val webViewName = if (matrix) "Bluepill" else "System WebView"
             if (GeckoPluginLoader.isPluginInstalled(this)) {
                 MaterialAlertDialogBuilder(this)
-                    .setTitle("卸载 $geckoName 内核插件")
-                    .setMessage("卸载后将释放存储空间；若当前正在使用 $geckoName，会先切换回 $webViewName。")
-                    .setPositiveButton("卸载") { _, _ ->
+                    .setTitle(getString(R.string.dialog_uninstall_title_fmt, geckoName))
+                    .setMessage(getString(R.string.dialog_uninstall_message_fmt, geckoName, webViewName))
+                    .setPositiveButton(R.string.dialog_uninstall_confirm) { _, _ ->
                         if (app.activeEngineType == EngineType.GECKO) {
                             GeckoPluginLoader.setPreferredEngine(this, EngineType.WEBVIEW)
                         }
@@ -385,7 +432,7 @@ class SettingsActivity : AppCompatActivity() {
                         }
                         startActivity(intent)
                     }
-                    .setNegativeButton("取消", null)
+                    .setNegativeButton(R.string.cancel, null)
                     .show()
             } else {
                 pickLocalApkLauncher.launch("application/vnd.android.package-archive")
@@ -406,21 +453,21 @@ class SettingsActivity : AppCompatActivity() {
         binding.btnSwitchEngine.isEnabled = true
 
         if (active == EngineType.GECKO) {
-            binding.tvCurrentEngine.text = "当前内核：$geckoName"
-            binding.tvEngineStatus.text = "已启用 · v${pluginVer ?: "1.0.8"}"
-            binding.btnSwitchEngine.text = "切换回 $webViewName"
-            binding.btnSecondaryEngineAction.text = "卸载插件"
+            binding.tvCurrentEngine.text = getString(R.string.engine_current_fmt, geckoName)
+            binding.tvEngineStatus.text = getString(R.string.engine_status_enabled_fmt, pluginVer ?: "1.0.8")
+            binding.btnSwitchEngine.text = getString(R.string.btn_switch_back_fmt, webViewName)
+            binding.btnSecondaryEngineAction.text = getString(R.string.btn_uninstall_plugin)
         } else if (installed) {
-            binding.tvCurrentEngine.text = "当前内核：$webViewName"
-            binding.tvEngineStatus.text = "已安装 · v${pluginVer ?: "1.0.8"}"
-            binding.btnSwitchEngine.text = "切换至 $geckoName"
-            binding.btnSecondaryEngineAction.text = "卸载插件"
+            binding.tvCurrentEngine.text = getString(R.string.engine_current_fmt, webViewName)
+            binding.tvEngineStatus.text = getString(R.string.engine_status_installed_fmt, pluginVer ?: "1.0.8")
+            binding.btnSwitchEngine.text = getString(R.string.btn_switch_to_fmt, geckoName)
+            binding.btnSecondaryEngineAction.text = getString(R.string.btn_uninstall_plugin)
         } else {
-            binding.tvCurrentEngine.text = "当前内核：$webViewName"
+            binding.tvCurrentEngine.text = getString(R.string.engine_current_fmt, webViewName)
             val errHint = GeckoPluginLoader.injectionError?.let { " · $it" }.orEmpty()
-            binding.tvEngineStatus.text = "未安装$errHint"
-            binding.btnSwitchEngine.text = "下载并安装 $geckoName"
-            binding.btnSecondaryEngineAction.text = "本地安装"
+            binding.tvEngineStatus.text = getString(R.string.engine_status_not_installed) + errHint
+            binding.btnSwitchEngine.text = getString(R.string.btn_download_engine_fmt, geckoName)
+            binding.btnSecondaryEngineAction.text = getString(R.string.local_install)
         }
     }
 
@@ -429,28 +476,28 @@ class SettingsActivity : AppCompatActivity() {
             setText(GeckoPluginLoader.getPluginDownloadUrl(this@SettingsActivity))
         }
         MaterialAlertDialogBuilder(this)
-            .setTitle("GeckoView 插件 APK 下载地址")
+            .setTitle(R.string.plugin_url_title)
             .setView(input)
-            .setPositiveButton("保存并下载") { _, _ ->
+            .setPositiveButton(R.string.plugin_url_save_download) { _, _ ->
                 val url = input.text.toString().trim()
                 if (url.startsWith("http://") || url.startsWith("https://")) {
                     GeckoPluginLoader.setPluginDownloadUrl(this, url)
                     startDownloadAndInstallPlugin(url)
                 } else {
-                    Toast.makeText(this, "请输入有效的 http/https 地址", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, R.string.plugin_url_invalid, Toast.LENGTH_SHORT).show()
                 }
             }
-            .setNegativeButton("取消", null)
+            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
     private fun startDownloadAndInstallPlugin(url: String) {
         isDownloadingPlugin = true
         binding.btnSwitchEngine.isEnabled = false
-        binding.btnSwitchEngine.text = "正在下载..."
+        binding.btnSwitchEngine.text = getString(R.string.downloading_ellipsis)
         binding.progressEngineDownload.visibility = View.VISIBLE
         binding.progressEngineDownload.isIndeterminate = true
-        binding.tvEngineStatus.text = "正在连接下载 GeckoView 内核插件..."
+        binding.tvEngineStatus.text = getString(R.string.engine_connecting_download)
 
         lifecycleScope.launch(Dispatchers.IO) {
             try {
@@ -479,7 +526,7 @@ class SettingsActivity : AppCompatActivity() {
                                     withContext(Dispatchers.Main) {
                                         binding.progressEngineDownload.isIndeterminate = false
                                         binding.progressEngineDownload.progress = pct
-                                        binding.tvEngineStatus.text = "下载中：$mbDone MB / $mbTotal MB ($pct%)"
+                                        binding.tvEngineStatus.text = getString(R.string.engine_download_progress_fmt, mbDone, mbTotal, pct)
                                     }
                                 }
                             }
@@ -497,7 +544,7 @@ class SettingsActivity : AppCompatActivity() {
                     refreshEngineUi(application as NeoApp)
                     Toast.makeText(
                         this@SettingsActivity,
-                        "下载失败：${t.message ?: "网络异常"}，可点击“本地安装”或长按按钮修改地址",
+                        getString(R.string.engine_download_failed_fmt, t.message ?: getString(R.string.network_error)),
                         Toast.LENGTH_LONG
                     ).show()
                 }

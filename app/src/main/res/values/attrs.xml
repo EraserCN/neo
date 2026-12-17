@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Engine-reactive accent: Redpill (GeckoView) = red, Bluepill (System WebView) = blue -->
+    <attr name="neoAccent" format="color" />
+</resources>

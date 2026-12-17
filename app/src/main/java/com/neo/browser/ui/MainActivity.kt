@@ -33,6 +33,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
@@ -57,6 +58,7 @@ import com.neo.browser.browser.BrowserTab
 import com.neo.browser.browser.DarkReaderEngine
 import com.neo.browser.browser.TabCallbacks
 import com.neo.browser.data.BrowserSettings
+import com.neo.browser.data.LocaleHelper
 import com.neo.browser.data.SearchEngine
 import com.neo.browser.data.SpeedDialItem
 import com.neo.browser.data.UserAgentPreset
@@ -142,6 +144,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ThemeAccentHelper.applyEngineAccentTheme(this)
         enableEdgeToEdge()
         app = application as NeoApp
         binding = ActivityMainBinding.inflate(layoutInflater)
@@ -265,31 +268,54 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             HapticHelper.tick(it)
             val next = !app.browserRepository.settings.value.adBlockEnabled
             app.browserRepository.updateSettings { s -> s.copy(adBlockEnabled = next) }
-            Toast.makeText(this, if (next) "已开启广告拦截" else "已关闭广告拦截", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, if (next) R.string.adblock_toast_on else R.string.adblock_toast_off, Toast.LENGTH_SHORT).show()
         }
 
         binding.pillEngineBadge.setOnClickListener {
             HapticHelper.confirm(it)
             binding.pillEngineBadge.playTapFeedback()
+            val isRedPill = app.activeEngineType == com.neo.browser.engine.EngineType.GECKO
             if (app.browserRepository.settings.value.matrixThemeEnabled) {
                 binding.matrixCrtOverlay.triggerGlitchBurst()
+                launchPillEffect(isRedPill, matrixMode = true)
+            } else {
+                launchPillEffect(isRedPill, matrixMode = false)
+                showMatrixQuoteToast()
             }
         }
         binding.pillEngineBadge.setOnLongClickListener {
             HapticHelper.tick(it)
             MaterialAlertDialogBuilder(this)
-                .setTitle("关闭主页药丸图标")
-                .setMessage("确定关闭主页的药丸图案吗？后续可在设置中重新显示。")
-                .setPositiveButton("关闭") { _, _ ->
+                .setTitle(R.string.pill_hide_title)
+                .setMessage(R.string.pill_hide_message)
+                .setPositiveButton(R.string.pill_hide_confirm) { _, _ ->
                     app.browserRepository.updateSettings { s -> s.copy(showHomePillBadge = false) }
                 }
-                .setNegativeButton("取消", null)
+                .setNegativeButton(R.string.cancel, null)
                 .show()
             true
         }
 
+        binding.btnDockBookmarks.setOnClickListener {
+            HapticHelper.tick(it)
+            openUrlActivityLauncher.launch(Intent(this, BookmarksHistoryActivity::class.java))
+        }
+        binding.btnDockDownloads.setOnClickListener {
+            HapticHelper.tick(it)
+            startActivity(Intent(this, DownloadManagerActivity::class.java))
+        }
+        binding.btnDockExtensions.setOnClickListener {
+            HapticHelper.tick(it)
+            openUrlActivityLauncher.launch(Intent(this, ExtensionsActivity::class.java))
+        }
+        binding.btnDockSettings.setOnClickListener {
+            HapticHelper.tick(it)
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
+
         binding.startPageOverlay.setOnScrollChangeListener { _, _, _, _, _ ->
             binding.matrixCrtOverlay.notifyScrolling()
+            updateHomeDockSwap()
         }
 
         // Layout order: neo -> 留白(homeTopSpacer) -> 搜索栏 -> 书签栏 -> 留白(homeFoldSpacer) -> 其他设置
@@ -330,8 +356,9 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     @SuppressLint("ClickableViewAccessibility")
     private fun setupBottomBarAndGestures() {
-        binding.bottomBarDock.background = LiquidGlassDrawable(this, cornerDp = 28f, isInnerPill = false, isMatrixTheme = false)
-        binding.addressBarPill.background = LiquidGlassDrawable(this, cornerDp = 26f, isInnerPill = true, isMatrixTheme = false)
+        val glassOpacity = app.browserRepository.settings.value.bottomBarGlassOpacity
+        binding.bottomBarDock.background = LiquidGlassDrawable(this, cornerDp = 28f, isInnerPill = false, isMatrixTheme = false, opacityPercent = glassOpacity)
+        binding.addressBarPill.background = LiquidGlassDrawable(this, cornerDp = 26f, isInnerPill = true, isMatrixTheme = false, opacityPercent = glassOpacity)
 
         binding.btnQuickNewTab.setOnClickListener {
             HapticHelper.tick(it)
@@ -738,8 +765,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         binding.btnAiModelChip.text = model
         binding.tvAiOutput.text = ""
         binding.btnAiCopy.visibility = View.GONE
-        binding.btnAiStopOrRetry.text = "停止总结"
-        binding.tvAiStatus.text = "正在提取网页正文..."
+        binding.btnAiStopOrRetry.text = getString(R.string.stop_summary)
+        binding.tvAiStatus.text = getString(R.string.ai_extracting)
         binding.aiGlowView.setStreaming(true)
         isAiStreaming = true
         updateBackCallbackState()
@@ -767,14 +794,14 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     withContext(Dispatchers.Main) {
                         isAiStreaming = false
                         binding.aiGlowView.setStreaming(false)
-                        binding.tvAiStatus.text = "未能提取到网页正文"
-                        binding.btnAiStopOrRetry.text = "重新总结"
+                        binding.tvAiStatus.text = getString(R.string.ai_no_content)
+                        binding.btnAiStopOrRetry.text = getString(R.string.retry_summary)
                     }
                     return@launch
                 }
 
                 withContext(Dispatchers.Main) {
-                    binding.tvAiStatus.text = "正在由 $model 总结中（可随时点击停止打断）..."
+                    binding.tvAiStatus.text = getString(R.string.ai_summarizing_fmt, model)
                 }
 
                 val sb = StringBuilder()
@@ -783,6 +810,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     pageUrl = tab.currentUrl,
                     pageText = pageText,
                     session = session,
+                    isEnglish = LocaleHelper.isEnglish(this@MainActivity),
                     onChunk = { chunk ->
                         sb.append(chunk)
                         val snapshot = sb.toString()
@@ -800,8 +828,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                         runOnUiThread {
                             isAiStreaming = false
                             binding.aiGlowView.setStreaming(false)
-                            binding.tvAiStatus.text = "$model 总结完成"
-                            binding.btnAiStopOrRetry.text = "重新总结"
+                            binding.tvAiStatus.text = getString(R.string.ai_done_fmt, model)
+                            binding.btnAiStopOrRetry.text = getString(R.string.retry_summary)
                             binding.btnAiCopy.visibility =
                                 if (binding.tvAiOutput.text.isNotBlank()) View.VISIBLE else View.GONE
                         }
@@ -811,13 +839,82 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                             isAiStreaming = false
                             binding.aiGlowView.setStreaming(false)
                             binding.tvAiStatus.text = err
-                            binding.btnAiStopOrRetry.text = "重试"
+                            binding.btnAiStopOrRetry.text = getString(R.string.ai_retry)
                             binding.btnAiCopy.visibility =
                                 if (binding.tvAiOutput.text.isNotBlank()) View.VISIBLE else View.GONE
                         }
                     }
                 )
             }
+        }
+    }
+
+    private var quoteIndex = 0
+    private var quoteToast: Toast? = null
+    private val quoteResIds by lazy {
+        intArrayOf(
+            R.string.pill_quote_1, R.string.pill_quote_2, R.string.pill_quote_3, R.string.pill_quote_4,
+            R.string.pill_quote_5, R.string.pill_quote_6, R.string.pill_quote_7, R.string.pill_quote_8
+        )
+    }
+
+    private fun launchPillEffect(isRedPill: Boolean, matrixMode: Boolean) {
+        val pillLoc = IntArray(2)
+        binding.pillEngineBadge.getLocationOnScreen(pillLoc)
+        val overlayLoc = IntArray(2)
+        binding.pillEffectOverlay.getLocationOnScreen(overlayLoc)
+        val x = pillLoc[0] + binding.pillEngineBadge.width / 2f - overlayLoc[0]
+        val y = pillLoc[1] + binding.pillEngineBadge.height / 2f - overlayLoc[1]
+        if (matrixMode) {
+            binding.pillEffectOverlay.launchCodeOverflow(x, y, isRedPill)
+        } else {
+            binding.pillEffectOverlay.launchConfetti(x, y, isRedPill)
+        }
+    }
+
+    private fun showMatrixQuoteToast() {
+        quoteToast?.cancel()
+        val d = resources.displayMetrics.density
+        val screenW = resources.displayMetrics.widthPixels
+        val tv = TextView(this).apply {
+            setText(quoteResIds[quoteIndex % quoteResIds.size])
+            quoteIndex++
+            setTextColor(Color.WHITE)
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding((14 * d).toInt(), (8 * d).toInt(), (14 * d).toInt(), (8 * d).toInt())
+            setBackgroundResource(R.drawable.bg_toast_quote)
+            gravity = android.view.Gravity.CENTER
+            layoutParams = android.widget.FrameLayout.LayoutParams(
+                (screenW * 0.3f).toInt().coerceAtLeast((150 * d).toInt()),
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val toast = Toast(this)
+        @Suppress("DEPRECATION")
+        toast.view = tv
+        toast.setGravity(android.view.Gravity.BOTTOM, 0, (96 * d).toInt())
+        toast.duration = Toast.LENGTH_SHORT
+        toast.show()
+        quoteToast = toast
+    }
+
+    /**
+     * On the homepage, the bottom address bar is redundant while the large home search
+     * capsule is on screen, so it is swapped for quick-action buttons. Scrolling the home
+     * page down until the capsule leaves the viewport restores the address bar.
+     */
+    private fun updateHomeDockSwap() {
+        val homeVisible = binding.startPageOverlay.visibility == View.VISIBLE
+        val rect = android.graphics.Rect()
+        val searchVisible = homeVisible &&
+            binding.startSearchBox.getGlobalVisibleRect(rect) &&
+            rect.height() * 2 > binding.startSearchBox.height
+        if (searchVisible) {
+            binding.addressBarPill.visibility = View.GONE
+            binding.homeDockActions.visibility = View.VISIBLE
+        } else {
+            binding.addressBarPill.visibility = View.VISIBLE
+            binding.homeDockActions.visibility = View.GONE
         }
     }
 
@@ -969,7 +1066,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         val surface = ContextCompat.getColor(this, R.color.neo_surface)
         val onSurface = ContextCompat.getColor(this, R.color.neo_on_surface)
         val onMuted = ContextCompat.getColor(this, R.color.neo_on_surface_muted)
-        val primary = ContextCompat.getColor(this, R.color.neo_primary)
+        val primary = ThemeAccentHelper.resolveAccentColor(this, app)
 
         binding.rootContainer.setBackgroundColor(if (enabled) MatrixThemeManager.BG_CANVAS else surface)
         binding.startPageOverlay.setBackgroundColor(
@@ -1011,14 +1108,16 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             this,
             cornerDp = 28f,
             isInnerPill = false,
-            isMatrixTheme = enabled
+            isMatrixTheme = enabled,
+            opacityPercent = settings.bottomBarGlassOpacity
         )
         binding.addressBarPill.backgroundTintList = null
         binding.addressBarPill.background = LiquidGlassDrawable(
             this,
             cornerDp = 26f,
             isInnerPill = true,
-            isMatrixTheme = enabled
+            isMatrixTheme = enabled,
+            opacityPercent = settings.bottomBarGlassOpacity
         )
         binding.tvAddressTitle.setTextColor(if (enabled) MatrixThemeManager.TEXT_PRIMARY else onSurface)
         val iconTint = android.content.res.ColorStateList.valueOf(
@@ -1039,10 +1138,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         } else {
             binding.tvTabCount.background = ContextCompat.getDrawable(this, R.drawable.bg_pill)
         }
-        binding.viewAddressProgress.setBackgroundColor(
-            if (enabled) android.graphics.Color.argb(60, 0, 255, 102)
-            else android.graphics.Color.parseColor("#26EB0028")
-        )
+        binding.viewAddressProgress.setBackgroundColor(ThemeAccentHelper.progressBarColor(this, app))
 
         binding.searchOverlay.setBackgroundColor(if (enabled) MatrixThemeManager.BG_CANVAS else surface)
         binding.etSearchInput.setTextColor(if (enabled) MatrixThemeManager.TEXT_PRIMARY else onSurface)
@@ -1236,7 +1332,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             binding.startPageOverlay.visibility = View.VISIBLE
             tab.surfaceView.visibility = View.GONE
             binding.viewAddressProgress.visibility = View.GONE
-            binding.tvAddressTitle.text = if (tab.isIncognito) "无痕浏览 · 搜索或输入网址" else "搜索或输入网址"
+            binding.tvAddressTitle.text = if (tab.isIncognito) getString(R.string.home_incognito_title) else getString(R.string.search_hint)
         } else {
             binding.startPageOverlay.visibility = View.GONE
             tab.surfaceView.visibility = if (tab.isSurfaceReadyForDisplay) View.VISIBLE else View.INVISIBLE
@@ -1244,7 +1340,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         }
 
         binding.tvStartIncognitoBadge.visibility = if (tab.isIncognito) View.VISIBLE else View.GONE
-        binding.tvStartAdCount.text = "已拦截 $blockedAdsCount 次广告"
+        binding.tvStartAdCount.text = getString(R.string.blocked_ads_fmt, blockedAdsCount)
+        binding.startSearchBox.post { updateHomeDockSwap() }
         binding.btnQuickNewTab.visibility = if (tab.isHome) View.GONE else View.VISIBLE
         updateBackCallbackState()
         updateMatrixGlitchState()
@@ -2337,7 +2434,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         blockedAdsCount++
         runOnUiThread {
             if (currentTab()?.isHome == true) {
-                binding.tvStartAdCount.text = "已拦截 $blockedAdsCount 次广告"
+                binding.tvStartAdCount.text = getString(R.string.blocked_ads_fmt, blockedAdsCount)
             }
         }
     }

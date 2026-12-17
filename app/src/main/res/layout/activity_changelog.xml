@@ -17,7 +17,7 @@
         android:layout_height="wrap_content"
         android:paddingHorizontal="20dp"
         android:paddingBottom="12dp"
-        android:text="版本特性"
+        android:text="@string/changelog_title"
         android:textColor="@color/neo_on_surface"
         android:textSize="26sp"
         android:textStyle="bold" />

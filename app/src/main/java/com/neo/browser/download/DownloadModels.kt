@@ -10,15 +10,17 @@ enum class DownloadStatus {
     FAILED
 }
 
-enum class DownloadCategory(val label: String) {
-    ALL("全部"),
-    APK("安装包"),
-    EXTENSION("插件"),
-    IMAGE("图片"),
-    MEDIA("音视频"),
-    DOCUMENT("文档"),
-    ARCHIVE("压缩包"),
-    OTHER("其他");
+enum class DownloadCategory(val label: String, val englishLabel: String) {
+    ALL("全部", "All"),
+    APK("安装包", "APK"),
+    EXTENSION("插件", "Add-ons"),
+    IMAGE("图片", "Images"),
+    MEDIA("音视频", "Media"),
+    DOCUMENT("文档", "Docs"),
+    ARCHIVE("压缩包", "Archives"),
+    OTHER("其他", "Other");
+
+    fun displayLabel(isEnglish: Boolean): String = if (isEnglish) englishLabel else label
 
     companion object {
         fun classify(fileName: String, mimeType: String): DownloadCategory {

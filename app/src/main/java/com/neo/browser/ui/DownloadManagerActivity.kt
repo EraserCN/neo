@@ -47,6 +47,7 @@ class DownloadManagerActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ThemeAccentHelper.applyEngineAccentTheme(this)
         enableEdgeToEdge()
         binding = ActivityDownloadManagerBinding.inflate(layoutInflater)
         setContentView(binding.root)

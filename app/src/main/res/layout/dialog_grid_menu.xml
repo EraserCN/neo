@@ -33,7 +33,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:checkable="true"
-                android:text="无痕浏览"
+                android:text="@string/chip_incognito"
                 app:chipIcon="@drawable/ic_incognito" />
 
             <com.google.android.material.chip.Chip
@@ -43,7 +43,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
                 android:checkable="true"
-                android:text="夜间网页"
+                android:text="@string/chip_dark_web"
                 app:chipIcon="@drawable/ic_dark_mode" />
 
             <com.google.android.material.chip.Chip
@@ -53,7 +53,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
                 android:checkable="true"
-                android:text="电脑版"
+                android:text="@string/chip_desktop"
                 app:chipIcon="@drawable/ic_desktop" />
 
             <com.google.android.material.chip.Chip
@@ -63,7 +63,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
                 android:checkable="true"
-                android:text="广告拦截"
+                android:text="@string/chip_adblock"
                 app:chipIcon="@drawable/ic_shield" />
 
             <com.google.android.material.chip.Chip
@@ -73,7 +73,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginStart="8dp"
                 android:checkable="true"
-                android:text="无图省流"
+                android:text="@string/chip_no_image"
                 app:chipIcon="@drawable/ic_image_off" />
         </LinearLayout>
     </HorizontalScrollView>

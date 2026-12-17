@@ -50,6 +50,7 @@ class BookmarksHistoryActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ThemeAccentHelper.applyEngineAccentTheme(this)
         enableEdgeToEdge()
         binding = ActivityBookmarksHistoryBinding.inflate(layoutInflater)
         setContentView(binding.root)

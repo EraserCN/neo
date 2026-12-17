@@ -26,8 +26,19 @@ class ChangelogActivity : AppCompatActivity() {
 
     private val releaseHistory = listOf(
         ReleaseNote(
-            version = "v1.0.8",
+            version = "v1.0.9",
             tag = "当前版本",
+            items = listOf(
+                "内核配色随药丸联动：Redpill（GeckoView）对应红色主题，Bluepill（System WebView）对应蓝色主题，Matrix Mode 下保持黑绿配色不变",
+                "主页药丸点击特效：普通模式触发撒花动画并弹出《黑客帝国》经典台词，Matrix Mode 触发代码溢出故障视觉",
+                "主页搜索栏可见时，底栏自动以书签/下载/扩展/设置快捷按钮替换地址栏，下滑隐藏搜索栏后恢复地址栏",
+                "底栏液态玻璃不透明度支持 0-100% 无极调节（默认 80%）",
+                "新增英文界面：可跟随系统或手动切换语言，AI 网页总结提示词同步适配英文"
+            )
+        ),
+        ReleaseNote(
+            version = "v1.0.8",
+            tag = "药丸标识",
             items = listOf(
                 "主页 neo 标识下方新增内核药丸图标（按当前内核展示蓝药丸或红药丸），支持点击触感反馈及长按/设置开关控制",
                 "精简设置页文案，移除括号及冗余描述性文字；检查更新右侧直接展示当前更新状态（无更新时显示「已是最新版本」）"
@@ -107,6 +118,7 @@ class ChangelogActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ThemeAccentHelper.applyEngineAccentTheme(this)
         enableEdgeToEdge()
         binding = ActivityChangelogBinding.inflate(layoutInflater)
         setContentView(binding.root)

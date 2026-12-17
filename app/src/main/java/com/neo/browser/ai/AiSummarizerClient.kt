@@ -144,16 +144,24 @@ object AiSummarizerClient {
         pageUrl: String,
         pageText: String,
         session: CancellableSession,
+        isEnglish: Boolean = false,
         onChunk: (String) -> Unit,
         onComplete: () -> Unit,
         onError: (String) -> Unit
     ) {
         val model = DEFAULT_MODEL
         val prompt = buildString {
-            append("请用简洁清晰的中文总结以下网页的核心内容（先一句话概括主题，再用 3-5 条要点列出关键信息）：\n\n")
-            if (pageTitle.isNotBlank()) append("标题：$pageTitle\n")
-            if (pageUrl.isNotBlank()) append("链接：$pageUrl\n\n")
-            append("正文内容：\n")
+            if (isEnglish) {
+                append("Please summarize the core content of the following webpage in clear, concise English (start with a one-sentence overview, followed by 3-5 bullet points of key takeaways):\n\n")
+                if (pageTitle.isNotBlank()) append("Title: $pageTitle\n")
+                if (pageUrl.isNotBlank()) append("URL: $pageUrl\n\n")
+                append("Content:\n")
+            } else {
+                append("请用简洁清晰的中文总结以下网页的核心内容（先一句话概括主题，再用 3-5 条要点列出关键信息）：\n\n")
+                if (pageTitle.isNotBlank()) append("标题：$pageTitle\n")
+                if (pageUrl.isNotBlank()) append("链接：$pageUrl\n\n")
+                append("正文内容：\n")
+            }
             append(pageText.take(10000))
         }
 
@@ -176,8 +184,8 @@ object AiSummarizerClient {
             addProperty("user_specified", true)
         }
         val meta = JsonObject().apply {
-            addProperty("language", "zh")
-            addProperty("timezone", "Asia/Shanghai")
+            addProperty("language", if (isEnglish) "en" else "zh")
+            addProperty("timezone", java.util.TimeZone.getDefault().id)
         }
         val payload = JsonObject().apply {
             add("contents", contents)
@@ -228,12 +236,12 @@ object AiSummarizerClient {
             chatCall.execute().use { resp ->
                 if (!resp.isSuccessful) {
                     val errText = resp.body?.string()?.take(200).orEmpty()
-                    onError("请求失败 (${resp.code}): $errText")
+                    onError(if (isEnglish) "Request failed (${resp.code}): $errText" else "请求失败 (${resp.code}): $errText")
                     return
                 }
 
                 val stream = resp.body?.byteStream() ?: run {
-                    onError("响应体为空")
+                    onError(if (isEnglish) "Empty response body" else "响应体为空")
                     return
                 }
 
@@ -264,7 +272,8 @@ object AiSummarizerClient {
             }
         } catch (e: Exception) {
             if (!session.isCancelled) {
-                onError("网络或解析异常: ${e.message ?: e.javaClass.simpleName}")
+                val msg = e.message ?: e.javaClass.simpleName
+                onError(if (isEnglish) "Network or parse error: $msg" else "网络或解析异常: $msg")
             }
         } finally {
             session.activeCall = null
