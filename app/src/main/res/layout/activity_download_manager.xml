@@ -73,8 +73,9 @@
             app:singleSelection="true" />
     </HorizontalScrollView>
 
-    <!-- Summary & Batch Actions Card -->
+    <!-- Summary & Batch Actions Card (hidden per UI request, listeners kept in code) -->
     <LinearLayout
+        android:id="@+id/cardBatchActions"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="16dp"
@@ -82,7 +83,8 @@
         android:background="@drawable/bg_card"
         android:orientation="vertical"
         android:paddingHorizontal="14dp"
-        android:paddingVertical="10dp">
+        android:paddingVertical="10dp"
+        android:visibility="gone">
 
         <TextView
             android:id="@+id/tvDlSummary"

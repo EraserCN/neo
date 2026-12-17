@@ -16,6 +16,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.neo.browser.NeoApp
+import com.neo.browser.browser.DarkReaderEngine
 import com.neo.browser.data.SearchEngine
 import com.neo.browser.data.UserAgentPreset
 import com.neo.browser.databinding.ActivitySettingsBinding
@@ -70,7 +71,9 @@ class SettingsActivity : AppCompatActivity() {
                 binding.tvUserAgentValue.text = UserAgentPreset.fromId(s.userAgentPresetId).displayName
                 binding.swAdBlock.isChecked = s.adBlockEnabled
                 binding.swEdgeSwipe.isChecked = s.edgeSwipeNavigation
+                binding.swAdaptiveDark.isChecked = s.adaptiveDarkModeEnabled
                 binding.swDarkWeb.isChecked = s.forceDarkWeb
+                binding.tvDarkWhitelistCount.text = "${s.darkModeWhitelist.size} 个网站  ›"
                 binding.swAiAutoPrompt.isChecked = s.aiAutoPromptEnabled
                 binding.swMatrixTheme.isChecked = s.matrixThemeEnabled
                 binding.swMatrixCrt.isChecked = s.matrixCrtEnabled
@@ -119,14 +122,29 @@ class SettingsActivity : AppCompatActivity() {
         binding.swEdgeSwipe.setOnCheckedChangeListener { _, checked ->
             repo.updateSettings { it.copy(edgeSwipeNavigation = checked) }
         }
+        binding.swAdaptiveDark.setOnCheckedChangeListener { _, checked ->
+            if (repo.settings.value.adaptiveDarkModeEnabled != checked) {
+                repo.updateSettings { it.copy(adaptiveDarkModeEnabled = checked) }
+                DarkReaderEngine.applyAppNightMode(repo.settings.value)
+            }
+        }
         binding.swDarkWeb.setOnCheckedChangeListener { _, checked ->
-            repo.updateSettings { it.copy(forceDarkWeb = checked) }
+            if (repo.settings.value.forceDarkWeb != checked) {
+                repo.updateSettings { it.copy(forceDarkWeb = checked) }
+                DarkReaderEngine.applyAppNightMode(repo.settings.value)
+            }
+        }
+        binding.rowDarkWhitelist.setOnClickListener {
+            showDarkWhitelistDialog(repo)
         }
         binding.swAiAutoPrompt.setOnCheckedChangeListener { _, checked ->
             repo.updateSettings { it.copy(aiAutoPromptEnabled = checked) }
         }
         binding.swMatrixTheme.setOnCheckedChangeListener { _, checked ->
-            repo.updateSettings { it.copy(matrixThemeEnabled = checked) }
+            if (repo.settings.value.matrixThemeEnabled != checked) {
+                repo.updateSettings { it.copy(matrixThemeEnabled = checked) }
+                DarkReaderEngine.applyAppNightMode(repo.settings.value)
+            }
         }
         binding.swMatrixCrt.setOnCheckedChangeListener { _, checked ->
             repo.updateSettings { it.copy(matrixCrtEnabled = checked) }
@@ -197,6 +215,51 @@ class SettingsActivity : AppCompatActivity() {
         binding.rowAbout.setOnClickListener {
             startActivity(Intent(this, AboutActivity::class.java))
         }
+    }
+
+    private fun showDarkWhitelistDialog(repo: com.neo.browser.data.BrowserRepository) {
+        val list = repo.settings.value.darkModeWhitelist
+        if (list.isEmpty()) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle("深色模式网页白名单")
+                .setMessage("暂未添加任何白名单域名。\n加入白名单的网站在深色模式下将保留原始网页配色。")
+                .setPositiveButton("添加域名") { _, _ -> promptAddWhitelistDomain(repo) }
+                .setNegativeButton("关闭", null)
+                .show()
+        } else {
+            val items = list.map { "$it  （点击移除）" }.toTypedArray()
+            MaterialAlertDialogBuilder(this)
+                .setTitle("深色模式网页白名单 (${list.size})")
+                .setItems(items) { _, which ->
+                    val target = list[which]
+                    repo.removeDarkWhitelist(target)
+                    Toast.makeText(this, "已移出白名单：$target", Toast.LENGTH_SHORT).show()
+                }
+                .setPositiveButton("添加域名") { _, _ -> promptAddWhitelistDomain(repo) }
+                .setNegativeButton("关闭", null)
+                .show()
+        }
+    }
+
+    private fun promptAddWhitelistDomain(repo: com.neo.browser.data.BrowserRepository) {
+        val input = EditText(this).apply {
+            hint = "例如：github.com 或 zhihu.com"
+            setPadding(48, 32, 48, 32)
+            isSingleLine = true
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("添加白名单域名")
+            .setView(input)
+            .setPositiveButton("添加") { _, _ ->
+                val raw = input.text?.toString().orEmpty().trim()
+                if (repo.addDarkWhitelist(raw)) {
+                    Toast.makeText(this, "已添加到白名单：${repo.extractHost(raw)}", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(this, "域名无效或已在白名单中", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     override fun onResume() {

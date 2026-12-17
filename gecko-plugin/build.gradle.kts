@@ -13,8 +13,8 @@ android {
         applicationId = "com.neo.browser.gecko"
         minSdk = 27
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.0.6"
+        versionCode = 8
+        versionName = "1.0.7"
 
         ndk {
             abiFilters += "arm64-v8a"

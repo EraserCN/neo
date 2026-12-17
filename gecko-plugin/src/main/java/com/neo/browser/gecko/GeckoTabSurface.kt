@@ -108,9 +108,6 @@ class GeckoTabSurface(
             override fun onPageStop(session: GeckoSession, success: Boolean) {
                 val url = currentUrl
                 if (success && !url.isNullOrBlank() && url != "about:blank") {
-                    if (currentSettings?.forceDarkWeb == true) {
-                        applyForceDarkCss()
-                    }
                     callbacks.onPageFinished(url)
                 }
             }
@@ -377,14 +374,6 @@ class GeckoTabSurface(
             session.close()
         } catch (_: Exception) {
         }
-    }
-
-    private fun applyForceDarkCss() {
-        val css = """
-            html { filter: invert(0.9) hue-rotate(180deg) !important; background: #111 !important; }
-            img, video, picture, canvas, svg, iframe { filter: invert(1) hue-rotate(180deg) !important; }
-        """.trimIndent()
-        injectCss(css)
     }
 
     private fun isXpiUrl(url: String): Boolean {

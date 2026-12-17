@@ -16,16 +16,10 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent">
 
-        <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
-            android:id="@+id/swipeRefresh"
+        <FrameLayout
+            android:id="@+id/webViewContainer"
             android:layout_width="match_parent"
-            android:layout_height="match_parent">
-
-            <FrameLayout
-                android:id="@+id/webViewContainer"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent" />
-        </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
+            android:layout_height="match_parent" />
 
         <!-- Retro-Futuristic Matrix Background (behind startPageOverlay when Matrix theme is ON) -->
         <com.neo.browser.ui.MatrixBackgroundView
@@ -577,36 +571,18 @@
                     android:layout_height="match_parent"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:paddingStart="12dp"
-                    android:paddingEnd="6dp">
-
-                    <ImageView
-                        android:id="@+id/ivSecurity"
-                        android:layout_width="15dp"
-                        android:layout_height="15dp"
-                        android:src="@drawable/ic_search"
-                        app:tint="@color/neo_on_surface_muted" />
+                    android:paddingHorizontal="14dp">
 
                     <TextView
                         android:id="@+id/tvAddressTitle"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginHorizontal="8dp"
                         android:layout_weight="1"
                         android:ellipsize="end"
                         android:maxLines="1"
                         android:text="搜索或输入网址"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="14sp" />
-
-                    <ImageButton
-                        android:id="@+id/btnRefreshStop"
-                        android:layout_width="28dp"
-                        android:layout_height="28dp"
-                        android:background="?attr/selectableItemBackgroundBorderless"
-                        android:contentDescription="刷新"
-                        android:padding="4dp"
-                        android:src="@drawable/ic_refresh" />
                 </LinearLayout>
             </FrameLayout>
 

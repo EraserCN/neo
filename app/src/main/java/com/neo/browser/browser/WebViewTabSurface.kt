@@ -330,9 +330,6 @@ class WebViewTabSurface(
                     callbacks.onHistoryStateChanged(wv.canGoBack(), wv.canGoForward())
                     val pageTitle = view?.title?.takeIf { it.isNotBlank() } ?: url
                     callbacks.onTitleChanged(pageTitle)
-                    if (currentSettings.forceDarkWeb) {
-                        applyForceDarkCss()
-                    }
                     extensionManager.injectContentScripts(wv, tabId, url, "document_end", bridgeToken)
                     extensionManager.notifyTabUpdated(tabId, url, pageTitle, "complete")
                     callbacks.onPageFinished(url)
@@ -456,14 +453,6 @@ class WebViewTabSurface(
             webView.destroy()
         } catch (_: Exception) {
         }
-    }
-
-    private fun applyForceDarkCss() {
-        val css = """
-            html { filter: invert(0.9) hue-rotate(180deg) !important; background: #111 !important; }
-            img, video, picture, canvas, svg, iframe { filter: invert(1) hue-rotate(180deg) !important; }
-        """.trimIndent()
-        injectCss(css)
     }
 
     private fun isXpiUrl(url: String, mimeType: String?, contentDisposition: String?): Boolean {

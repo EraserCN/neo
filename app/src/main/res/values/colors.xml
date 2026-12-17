@@ -19,4 +19,8 @@
     <color name="neo_warning">#D97706</color>
     <color name="neo_incognito_bg">#1C1B24</color>
     <color name="neo_incognito_pill">#2C2A38</color>
+    <color name="neo_track_bg">#DFE4EE</color>
+    <color name="neo_track_stroke">#C2CCD9</color>
+    <color name="neo_thumb_bg">#FFFFFF</color>
+    <color name="neo_thumb_stroke">#AEB9CA</color>
 </resources>

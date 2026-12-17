@@ -95,23 +95,41 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
+                    android:gravity="center_vertical"
                     android:orientation="horizontal">
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnSwitchEngine"
                         style="@style/Widget.Material3.Button"
                         android:layout_width="0dp"
-                        android:layout_height="42dp"
-                        android:layout_weight="1"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1.45"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:maxLines="1"
+                        android:minWidth="0dp"
+                        android:minHeight="44dp"
+                        android:paddingHorizontal="12dp"
+                        android:paddingVertical="10dp"
                         android:text="下载并切换 GeckoView"
-                        android:textSize="13sp" />
+                        android:textSize="13sp"
+                        app:autoSizeMaxTextSize="13sp"
+                        app:autoSizeMinTextSize="10sp"
+                        app:autoSizeTextType="uniform" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnSecondaryEngineAction"
                         style="@style/Widget.Material3.Button.OutlinedButton"
                         android:layout_width="wrap_content"
-                        android:layout_height="42dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginStart="8dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:maxLines="1"
+                        android:minWidth="0dp"
+                        android:minHeight="44dp"
+                        android:paddingHorizontal="14dp"
+                        android:paddingVertical="10dp"
                         android:text="本地安装"
                         android:textSize="13sp" />
                 </LinearLayout>
@@ -254,7 +272,32 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="夜间网页反色模式"
+                        android:text="自适应深色模式（跟随系统 / Dark Reader）"
+                        android:textColor="@color/neo_on_surface"
+                        android:textSize="15sp" />
+
+                    <com.google.android.material.materialswitch.MaterialSwitch
+                        android:id="@+id/swAdaptiveDark"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="0.5dp"
+                    android:background="@color/neo_divider" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="54dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="强制网页深色模式 (Dark Reader)"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="15sp" />
 
@@ -262,6 +305,36 @@
                         android:id="@+id/swDarkWeb"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="0.5dp"
+                    android:background="@color/neo_divider" />
+
+                <LinearLayout
+                    android:id="@+id/rowDarkWhitelist"
+                    android:layout_width="match_parent"
+                    android:layout_height="54dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="深色模式网页白名单"
+                        android:textColor="@color/neo_on_surface"
+                        android:textSize="15sp" />
+
+                    <TextView
+                        android:id="@+id/tvDarkWhitelistCount"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="0 个网站  ›"
+                        android:textColor="@color/neo_on_surface_muted"
+                        android:textSize="13sp" />
                 </LinearLayout>
 
                 <View
@@ -297,7 +370,7 @@
                 android:layout_marginStart="6dp"
                 android:layout_marginTop="20dp"
                 android:layout_marginBottom="8dp"
-                android:text="黑客帝国主题 · 复古未来"
+                android:text="Matrix Mode"
                 android:textColor="@color/neo_on_surface_muted"
                 android:textSize="12sp"
                 android:textStyle="bold"
@@ -322,7 +395,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="黑客帝国主题（蓝绿复古未来）"
+                        android:text="Matrix Mode（黑绿深色主题）"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="15sp" />
 
@@ -372,7 +445,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="Glitch Art 故障艺术"
+                        android:text="Cyberpunk Glitch 故障艺术"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="15sp" />
 

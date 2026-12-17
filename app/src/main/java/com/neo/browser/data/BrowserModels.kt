@@ -76,6 +76,8 @@ data class BrowserSettings(
     val userAgentPresetId: String = UserAgentPreset.ANDROID.id,
     val adBlockEnabled: Boolean = true,
     val forceDarkWeb: Boolean = false,
+    val adaptiveDarkModeEnabled: Boolean = true,
+    val darkModeWhitelist: List<String> = emptyList(),
     val blockImages: Boolean = false,
     val autoHideToolbar: Boolean = false,
     val edgeSwipeNavigation: Boolean = true,

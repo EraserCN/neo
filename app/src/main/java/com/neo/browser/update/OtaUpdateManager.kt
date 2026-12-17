@@ -40,6 +40,7 @@ object OtaUpdateManager {
 
     private const val PREFS_NAME = "neo_ota_prefs"
     private const val KEY_IGNORED_VERSION_CODE = "ignored_version_code"
+    private const val KEY_SKIPPED_VERSION_CODE = "skipped_version_code"
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
@@ -92,14 +93,17 @@ object OtaUpdateManager {
         }
     }
 
-    private fun getIgnoredVersionCode(context: Context): Long {
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getLong(KEY_IGNORED_VERSION_CODE, -1L)
+    private fun getSkippedVersionCode(context: Context): Long {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val skipped = prefs.getLong(KEY_SKIPPED_VERSION_CODE, -1L)
+        if (skipped > 0L) return skipped
+        return prefs.getLong(KEY_IGNORED_VERSION_CODE, -1L)
     }
 
-    private fun setIgnoredVersionCode(context: Context, versionCode: Long) {
+    private fun setSkippedVersionCode(context: Context, versionCode: Long) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
+            .putLong(KEY_SKIPPED_VERSION_CODE, versionCode)
             .putLong(KEY_IGNORED_VERSION_CODE, versionCode)
             .apply()
     }
@@ -111,8 +115,8 @@ object OtaUpdateManager {
             val result = withContext(Dispatchers.IO) { checkForUpdate(activity) }
             if (activity.isFinishing || activity.isDestroyed) return@launch
             if (result is CheckResult.Available) {
-                val ignored = getIgnoredVersionCode(activity)
-                if (result.plan.versionCode != ignored) {
+                val skipped = getSkippedVersionCode(activity)
+                if (result.plan.versionCode > skipped) {
                     showUpdateDialog(activity, result.plan, isAutoPrompt = true)
                 }
             }
@@ -385,13 +389,17 @@ object OtaUpdateManager {
                 startDownloadAndInstall(activity, plan, useDelta = (patch != null))
             }
             .setNegativeButton("稍后再说", null)
-
-        if (isAutoPrompt) {
-            builder.setNeutralButton("忽略此版本") { _, _ ->
-                setIgnoredVersionCode(activity, plan.versionCode)
+            .setNeutralButton("跳过此版本") { _, _ ->
+                setSkippedVersionCode(activity, plan.versionCode)
+                Toast.makeText(
+                    activity,
+                    "已跳过 v${plan.versionName}，将在下一个版本发布时再提示",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
-        } else if (patch != null) {
-            builder.setNeutralButton("下载完整包") { _, _ ->
+
+        if (!isAutoPrompt && patch != null) {
+            builder.setNegativeButton("下载完整包") { _, _ ->
                 startDownloadAndInstall(activity, plan, useDelta = false)
             }
         }

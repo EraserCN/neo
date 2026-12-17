@@ -55,14 +55,14 @@ class AboutActivity : AppCompatActivity() {
         binding.ivAboutLogo.setOnClickListener {
             HapticHelper.tick(it)
             if (isMatrixThemeUnlocked(this)) {
-                Toast.makeText(this, "黑客帝国主题已解锁，可在设置中开启", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, "Matrix Mode 已解锁，可在设置中开启", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             logoTapCount++
             if (logoTapCount >= 5) {
                 setMatrixThemeUnlocked(this, true)
                 HapticHelper.confirm(it)
-                Toast.makeText(this, "已解锁隐藏主题：黑客帝国", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "已解锁隐藏模式：Matrix Mode", Toast.LENGTH_LONG).show()
             }
         }
     }

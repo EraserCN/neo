@@ -159,6 +159,11 @@ class BookmarksHistoryActivity : AppCompatActivity() {
         } else {
             binding.searchBoxContainer.setBackgroundResource(R.drawable.bg_card)
         }
+        MatrixThemeManager.applySegmentedTabLayoutTheme(binding.tabLayout, matrixEnabled)
+        for (i in 0 until binding.chipGroupPeriods.childCount) {
+            val chip = binding.chipGroupPeriods.getChildAt(i) as? Chip ?: continue
+            MatrixThemeManager.styleChip(chip, matrixEnabled)
+        }
     }
 
     private fun updateTabControls() {

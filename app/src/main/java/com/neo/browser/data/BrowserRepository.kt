@@ -114,6 +114,74 @@ class BrowserRepository(context: Context) {
         }
     }
 
+    fun extractHost(urlOrHost: String): String {
+        val raw = urlOrHost.trim().lowercase()
+        if (raw.isEmpty()) return ""
+        val candidate = if (raw.contains("://")) raw else "https://$raw"
+        val host = try {
+            java.net.URI(candidate).host.orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+        return host.ifBlank {
+            raw.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore(':').trim()
+        }.removePrefix("www.")
+    }
+
+    fun isDarkWhitelisted(url: String): Boolean {
+        val host = extractHost(url)
+        if (host.isEmpty()) return false
+        return _settings.value.darkModeWhitelist.any { rawRule ->
+            val rule = rawRule.trim().lowercase().removePrefix("www.")
+            rule.isNotEmpty() && (host == rule || host.endsWith(".$rule"))
+        }
+    }
+
+    fun toggleDarkWhitelist(urlOrHost: String): Boolean {
+        val host = extractHost(urlOrHost)
+        if (host.isEmpty()) return false
+        var added = false
+        updateSettings { cur ->
+            val normalized = cur.darkModeWhitelist.map { it.trim().lowercase().removePrefix("www.") }
+            val next = if (normalized.contains(host)) {
+                added = false
+                cur.darkModeWhitelist.filterNot { it.trim().lowercase().removePrefix("www.") == host }
+            } else {
+                added = true
+                (listOf(host) + cur.darkModeWhitelist).distinct()
+            }
+            cur.copy(darkModeWhitelist = next)
+        }
+        return added
+    }
+
+    fun addDarkWhitelist(urlOrHost: String): Boolean {
+        val host = extractHost(urlOrHost)
+        if (host.isEmpty()) return false
+        var changed = false
+        updateSettings { cur ->
+            val normalized = cur.darkModeWhitelist.map { it.trim().lowercase().removePrefix("www.") }
+            if (normalized.contains(host)) {
+                cur
+            } else {
+                changed = true
+                cur.copy(darkModeWhitelist = listOf(host) + cur.darkModeWhitelist)
+            }
+        }
+        return changed
+    }
+
+    fun removeDarkWhitelist(domain: String) {
+        val norm = domain.trim().lowercase().removePrefix("www.")
+        updateSettings { cur ->
+            cur.copy(
+                darkModeWhitelist = cur.darkModeWhitelist.filterNot {
+                    it.trim().lowercase().removePrefix("www.") == norm
+                }
+            )
+        }
+    }
+
     fun addHistory(title: String, url: String) {
         if (url.isBlank() || url.startsWith("neo://") || url.startsWith("about:") || url.startsWith("https://") && url.contains(".neo-ext.local")) {
             return

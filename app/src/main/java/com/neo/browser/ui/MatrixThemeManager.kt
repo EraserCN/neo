@@ -10,22 +10,28 @@ import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
+import com.google.android.material.chip.Chip
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.tabs.TabLayout
 import com.neo.browser.R
 
 object MatrixThemeManager {
 
-    val BG_CANVAS: Int = Color.parseColor("#041012")
-    val BG_CARD: Int = Color.parseColor("#081C20")
-    val BG_CARD_ALT: Int = Color.parseColor("#0A2227")
-    val BG_PILL: Int = Color.parseColor("#0D2C32")
-    val BORDER_CYAN: Int = Color.parseColor("#4700FFD1")
-    val BORDER_CARD: Int = Color.parseColor("#3000E5B8")
-    val ACCENT_CYAN: Int = Color.parseColor("#00FFD1")
+    // Obsidian Black-Green Matrix Mode Palette (replaces pure blacks with deep emerald black)
+    val BG_CANVAS: Int = Color.parseColor("#020C06")
+    val BG_CARD: Int = Color.parseColor("#06190E")
+    val BG_CARD_ALT: Int = Color.parseColor("#092415")
+    val BG_PILL: Int = Color.parseColor("#0B2C1A")
+    val BG_TRACK: Int = Color.parseColor("#04170C")
+    val BORDER_CYAN: Int = Color.parseColor("#6600FF66")
+    val BORDER_CARD: Int = Color.parseColor("#3800FF66")
+    val ACCENT_CYAN: Int = Color.parseColor("#00FF66")
     val ACCENT_GREEN: Int = Color.parseColor("#00E676")
-    val ACCENT_ALERT: Int = Color.parseColor("#FF2E63")
-    val TEXT_PRIMARY: Int = Color.parseColor("#E6FFF9")
-    val TEXT_SECONDARY: Int = Color.parseColor("#7FD6C8")
-    val DIVIDER: Int = Color.parseColor("#1D4B52")
+    val ACCENT_ALERT: Int = Color.parseColor("#FF0055")
+    val ACCENT_CYBER_CYAN: Int = Color.parseColor("#00F0FF")
+    val TEXT_PRIMARY: Int = Color.parseColor("#E2FFEC")
+    val TEXT_SECONDARY: Int = Color.parseColor("#7DD89E")
+    val DIVIDER: Int = Color.parseColor("#16452A")
 
     fun createHudCardDrawable(
         context: Context,
@@ -64,10 +70,87 @@ object MatrixThemeManager {
         }
     }
 
-    /**
-     * Recursively updates TextViews, ImageViews, and dividers inside a container
-     * so contrast stays razor-sharp in Matrix Retro-Futuristic mode.
-     */
+    fun applySegmentedTabLayoutTheme(tabLayout: TabLayout, matrixEnabled: Boolean) {
+        val ctx = tabLayout.context
+        if (matrixEnabled) {
+            tabLayout.background = createHudCardDrawable(
+                ctx,
+                cornerDp = 20f,
+                fillColor = BG_TRACK,
+                strokeColor = BORDER_CARD,
+                strokeDp = 1f
+            )
+            tabLayout.setSelectedTabIndicator(
+                createHudCardDrawable(
+                    ctx,
+                    cornerDp = 16f,
+                    fillColor = BG_PILL,
+                    strokeColor = ACCENT_CYAN,
+                    strokeDp = 1f
+                )
+            )
+            tabLayout.setTabTextColors(TEXT_SECONDARY, ACCENT_CYAN)
+        } else {
+            tabLayout.background = ContextCompat.getDrawable(ctx, R.drawable.bg_segmented_track)
+            tabLayout.setSelectedTabIndicator(R.drawable.bg_segmented_thumb)
+            val normalText = ContextCompat.getColor(ctx, R.color.neo_on_surface_muted)
+            val selectedText = ContextCompat.getColor(ctx, R.color.neo_on_surface)
+            tabLayout.setTabTextColors(normalText, selectedText)
+        }
+    }
+
+    fun styleChip(chip: Chip, matrixEnabled: Boolean) {
+        val ctx = chip.context
+        val checkedStates = arrayOf(
+            intArrayOf(android.R.attr.state_checked),
+            intArrayOf()
+        )
+        if (matrixEnabled) {
+            chip.chipBackgroundColor = ColorStateList(
+                checkedStates,
+                intArrayOf(ACCENT_CYAN, BG_CARD)
+            )
+            chip.setTextColor(
+                ColorStateList(checkedStates, intArrayOf(BG_CANVAS, TEXT_PRIMARY))
+            )
+            chip.chipStrokeColor = ColorStateList(
+                checkedStates,
+                intArrayOf(ACCENT_CYAN, BORDER_CYAN)
+            )
+            chip.chipStrokeWidth = 1f * ctx.resources.displayMetrics.density
+        } else {
+            val primary = ContextCompat.getColor(ctx, R.color.neo_primary)
+            val card = ContextCompat.getColor(ctx, R.color.neo_surface_card)
+            val onSurface = ContextCompat.getColor(ctx, R.color.neo_on_surface)
+            val stroke = ContextCompat.getColor(ctx, R.color.neo_thumb_stroke)
+            chip.chipBackgroundColor = ColorStateList(checkedStates, intArrayOf(primary, card))
+            chip.setTextColor(ColorStateList(checkedStates, intArrayOf(Color.WHITE, onSurface)))
+            chip.chipStrokeColor = ColorStateList(checkedStates, intArrayOf(primary, stroke))
+            chip.chipStrokeWidth = 1f * ctx.resources.displayMetrics.density
+        }
+    }
+
+    fun styleMaterialSwitch(sw: MaterialSwitch, matrixEnabled: Boolean) {
+        val checkedStates = arrayOf(
+            intArrayOf(android.R.attr.state_checked),
+            intArrayOf()
+        )
+        if (matrixEnabled) {
+            sw.trackTintList = ColorStateList(checkedStates, intArrayOf(ACCENT_CYAN, BG_TRACK))
+            sw.thumbTintList = ColorStateList(checkedStates, intArrayOf(BG_CANVAS, TEXT_SECONDARY))
+            sw.trackDecorationTintList = ColorStateList(checkedStates, intArrayOf(ACCENT_CYAN, BORDER_CYAN))
+        } else {
+            val ctx = sw.context
+            val primary = ContextCompat.getColor(ctx, R.color.neo_primary)
+            val trackOff = ContextCompat.getColor(ctx, R.color.neo_surface_variant)
+            val muted = ContextCompat.getColor(ctx, R.color.neo_on_surface_muted)
+            val stroke = ContextCompat.getColor(ctx, R.color.neo_thumb_stroke)
+            sw.trackTintList = ColorStateList(checkedStates, intArrayOf(primary, trackOff))
+            sw.thumbTintList = ColorStateList(checkedStates, intArrayOf(Color.WHITE, muted))
+            sw.trackDecorationTintList = ColorStateList(checkedStates, intArrayOf(primary, stroke))
+        }
+    }
+
     fun applyReadableContrastTree(
         root: View,
         enabled: Boolean,
@@ -86,6 +169,8 @@ object MatrixThemeManager {
         }
 
         when (root) {
+            is MaterialSwitch -> styleMaterialSwitch(root, enabled)
+            is Chip -> styleChip(root, enabled)
             is TextView -> {
                 if (enabled) {
                     val isMuted = root.textSize < 13.5f * ctx.resources.displayMetrics.scaledDensity
@@ -133,16 +218,23 @@ object MatrixThemeManager {
         toolbar?.navigationIcon?.setTint(
             if (enabled) ACCENT_CYAN else ContextCompat.getColor(ctx, R.color.neo_on_surface)
         )
+        toolbar?.menu?.let { menu ->
+            for (i in 0 until menu.size()) {
+                menu.getItem(i)?.icon?.setTint(
+                    if (enabled) ACCENT_CYAN else ContextCompat.getColor(ctx, R.color.neo_on_surface)
+                )
+            }
+        }
         recolorSettingsHierarchy(root, enabled)
     }
 
     private fun recolorSettingsHierarchy(view: View, enabled: Boolean) {
         val ctx = view.context
         if (view is ViewGroup && view.id != R.id.toolbar) {
-            // Card containers typically have paddingHorizontal or bg_card; check if background was bg_card or GradientDrawable
             if (view.background is GradientDrawable &&
-                view !is com.google.android.material.materialswitch.MaterialSwitch &&
+                view !is MaterialSwitch &&
                 view !is com.google.android.material.button.MaterialButton &&
+                view !is TabLayout &&
                 view.id != R.id.toolbar
             ) {
                 view.backgroundTintList = null
@@ -154,8 +246,10 @@ object MatrixThemeManager {
             }
         }
         when {
+            view is TabLayout -> applySegmentedTabLayoutTheme(view, enabled)
+            view is Chip -> styleChip(view, enabled)
+            view is MaterialSwitch -> styleMaterialSwitch(view, enabled)
             view is com.google.android.material.button.MaterialButton -> Unit
-            view is com.google.android.material.materialswitch.MaterialSwitch -> Unit
             view.id == R.id.tvAboutVersion -> {
                 if (view is TextView) {
                     view.setTextColor(

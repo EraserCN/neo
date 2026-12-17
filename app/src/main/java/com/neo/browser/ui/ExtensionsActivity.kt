@@ -80,7 +80,13 @@ class ExtensionsActivity : AppCompatActivity() {
             finish()
         }
 
-        val manager = (application as NeoApp).extensionManager
+        val app = application as NeoApp
+        val manager = app.extensionManager
+        lifecycleScope.launch {
+            app.browserRepository.settings.collectLatest { s ->
+                MatrixThemeManager.applySubActivityTheme(binding.root, s.matrixThemeEnabled, binding.toolbar)
+            }
+        }
         lifecycleScope.launch {
             manager.extensions.collectLatest { list ->
                 adapter.submit(list)

@@ -23,6 +23,7 @@ interface TabCallbacks {
     fun onTabProgressChanged(tabId: Int, progress: Int)
     fun onTabFaviconChanged(tabId: Int, icon: Bitmap?)
     fun onTabPageStarted(tabId: Int, url: String)
+    fun onTabPageCommitVisible(tabId: Int, url: String) {}
     fun onTabPageFinished(tabId: Int, url: String)
     fun onRequestNewTab(url: String, incognito: Boolean)
     fun onRequestCloseTab(tabId: Int)
@@ -123,6 +124,7 @@ class BrowserTab(
                     if (!isHome) {
                         isSurfaceReadyForDisplay = true
                         surfaceView.visibility = View.VISIBLE
+                        callbacks.onTabPageCommitVisible(id, url)
                     }
                 }, 120L)
             }

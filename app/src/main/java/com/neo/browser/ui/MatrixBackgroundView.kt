@@ -11,8 +11,7 @@ import android.view.animation.LinearInterpolator
 import kotlin.random.Random
 
 /**
- * Retro-futuristic background canvas rendered ONLY behind homepage content when Matrix theme is ON.
- * Uses subtle low-alpha cyber HUD grid + gentle digital rain columns so foreground cards stay legible.
+ * Obsidian-emerald Matrix Mode canvas rendered behind homepage UI.
  */
 class MatrixBackgroundView @JvmOverloads constructor(
     context: Context,
@@ -24,12 +23,12 @@ class MatrixBackgroundView @JvmOverloads constructor(
     private val glyphChars = "01アイウエオカキクケコサシスセソNEO".toCharArray()
 
     private val gridPaint = Paint().apply {
-        color = Color.argb(18, 0, 255, 209)
+        color = Color.argb(18, 0, 255, 102)
         strokeWidth = 1f * density
     }
 
     private val horizonPaint = Paint().apply {
-        color = Color.argb(34, 0, 255, 209)
+        color = Color.argb(40, 0, 255, 102)
         strokeWidth = 1.4f * density
     }
 
@@ -97,7 +96,6 @@ class MatrixBackgroundView @JvmOverloads constructor(
         super.onDraw(canvas)
         if (width <= 0 || height <= 0) return
 
-        // Subtle retro-futuristic HUD grid
         val cell = 44f * density
         var gx = 0f
         while (gx < width) {
@@ -110,7 +108,6 @@ class MatrixBackgroundView @JvmOverloads constructor(
             gy += cell
         }
 
-        // Gentle cyan-green digital rain behind UI cards
         val stepY = 14f * density
         for ((idx, c) in columns.withIndex()) {
             for (k in 0 until c.length) {
@@ -118,28 +115,23 @@ class MatrixBackgroundView @JvmOverloads constructor(
                 if (py < -stepY || py > height + stepY) continue
                 val fade = ((c.length - k).toFloat() / c.length).coerceIn(0f, 1f)
                 rainPaint.color = if (k == 0) {
-                    Color.argb(72, 0, 255, 209)
+                    Color.argb(88, 0, 255, 102)
                 } else {
-                    Color.argb((42 * fade).toInt(), 0, 230, 140)
+                    Color.argb((46 * fade).toInt(), 0, 214, 86)
                 }
                 val ch = glyphChars[(idx + k + tickCount / 14) % glyphChars.size]
                 canvas.drawText(ch.toString(), c.x, py, rainPaint)
             }
         }
 
-        // Subtle HUD corner brackets
         val m = 16f * density
         val b = 18f * density
-        // Top-left
         canvas.drawLine(m, m, m + b, m, horizonPaint)
         canvas.drawLine(m, m, m, m + b, horizonPaint)
-        // Top-right
         canvas.drawLine(width - m - b, m, width - m, m, horizonPaint)
         canvas.drawLine(width - m, m, width - m, m + b, horizonPaint)
-        // Bottom-left
         canvas.drawLine(m, height - m, m + b, height - m, horizonPaint)
         canvas.drawLine(m, height - m - b, m, height - m, horizonPaint)
-        // Bottom-right
         canvas.drawLine(width - m - b, height - m, width - m, height - m, horizonPaint)
         canvas.drawLine(width - m, height - m - b, width - m, height - m, horizonPaint)
     }

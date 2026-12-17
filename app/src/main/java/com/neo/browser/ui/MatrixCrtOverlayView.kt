@@ -12,6 +12,10 @@ import android.util.AttributeSet
 import android.view.View
 import kotlin.random.Random
 
+/**
+ * Cyberpunk 2077 Relic / Kiroshi HUD-inspired Glitch Art + CRT scanline overlay for Matrix Mode.
+ * Glitch artifacts activate strictly during scrolling, page loading, or blank-screen page wait.
+ */
 class MatrixCrtOverlayView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
@@ -21,38 +25,47 @@ class MatrixCrtOverlayView @JvmOverloads constructor(
     private var crtEnabled = false
     private var glitchEnabled = false
     private var isGlitchBurst = false
+    private var isLoadingOrWaiting = false
+    private var lastScrollGlitchAt = 0L
 
     private val density = resources.displayMetrics.density
     private val scanStep = 3f * density
 
     private val scanlinePaint = Paint().apply {
-        color = Color.argb(24, 0, 8, 10)
+        color = Color.argb(26, 0, 10, 4)
         strokeWidth = 1f * density
     }
 
     private val phosphorLinePaint = Paint().apply {
-        color = Color.argb(9, 0, 255, 209)
+        color = Color.argb(10, 0, 255, 102)
         strokeWidth = 1f * density
     }
 
     private val vignettePaint = Paint()
     private val glitchPaint = Paint()
 
-    private data class GlitchSlice(
+    private data class GlitchBand(
+        val left: Float,
         val top: Float,
-        val height: Float,
-        val offsetX: Float,
+        val right: Float,
+        val bottom: Float,
         val color: Int
     )
 
-    private val slices = mutableListOf<GlitchSlice>()
+    private val bands = mutableListOf<GlitchBand>()
     private val handler = Handler(Looper.getMainLooper())
 
-    private val glitchTicker = object : Runnable {
+    private val clearBurstRunnable = Runnable {
+        isGlitchBurst = false
+        bands.clear()
+        invalidate()
+    }
+
+    private val activeLoadingTicker = object : Runnable {
         override fun run() {
-            if (!glitchEnabled || visibility != VISIBLE) return
-            spawnGlitchBurst()
-            handler.postDelayed(this, Random.nextLong(3200L, 6000L))
+            if (!glitchEnabled || !isLoadingOrWaiting || visibility != VISIBLE) return
+            spawnCyberpunkGlitch(intense = true)
+            handler.postDelayed(this, Random.nextLong(220L, 480L))
         }
     }
 
@@ -60,42 +73,102 @@ class MatrixCrtOverlayView @JvmOverloads constructor(
         crtEnabled = crt
         glitchEnabled = glitch
         visibility = if (visible && (crt || glitch)) VISIBLE else GONE
-        handler.removeCallbacks(glitchTicker)
+        handler.removeCallbacks(activeLoadingTicker)
+        handler.removeCallbacks(clearBurstRunnable)
         isGlitchBurst = false
-        slices.clear()
-        if (visibility == VISIBLE && glitchEnabled) {
-            handler.postDelayed(glitchTicker, 1100L)
+        bands.clear()
+        if (visibility == VISIBLE && glitchEnabled && isLoadingOrWaiting) {
+            handler.post(activeLoadingTicker)
         }
         invalidate()
     }
 
     fun triggerGlitchBurst() {
         if (!glitchEnabled || visibility != VISIBLE) return
-        spawnGlitchBurst()
+        spawnCyberpunkGlitch(intense = false)
     }
 
-    private fun spawnGlitchBurst() {
-        if (width <= 0 || height <= 0) return
-        slices.clear()
-        val count = Random.nextInt(2, 4)
-        val palette = intArrayOf(
-            Color.argb(80, 0, 255, 209),
-            Color.argb(70, 0, 230, 140),
-            Color.argb(65, 255, 46, 99)
-        )
-        repeat(count) {
-            val top = Random.nextFloat() * height
-            val h = (1.5f + Random.nextFloat() * 4.5f) * density
-            val offset = (Random.nextFloat() - 0.5f) * 32f * density
-            slices.add(GlitchSlice(top, h, offset, palette[Random.nextInt(palette.size)]))
+    /** Trigger brief Cyberpunk chromatic tear burst when user scrolls page or homepage. */
+    fun notifyScrolling() {
+        if (!glitchEnabled || visibility != VISIBLE) return
+        val now = System.currentTimeMillis()
+        if (now - lastScrollGlitchAt < 420L) return
+        lastScrollGlitchAt = now
+        spawnCyberpunkGlitch(intense = false)
+    }
+
+    /** Continuous Relic-style glitch pulse while a page is loading or waiting on white/blank screen. */
+    fun setWebLoadingOrBlankWait(active: Boolean) {
+        if (isLoadingOrWaiting == active) return
+        isLoadingOrWaiting = active
+        handler.removeCallbacks(activeLoadingTicker)
+        if (active && glitchEnabled && visibility == VISIBLE) {
+            handler.post(activeLoadingTicker)
+        } else {
+            handler.postDelayed(clearBurstRunnable, 90L)
         }
+    }
+
+    private fun spawnCyberpunkGlitch(intense: Boolean) {
+        if (width <= 0 || height <= 0) return
+        handler.removeCallbacks(clearBurstRunnable)
+        bands.clear()
+
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val sliceCount = if (intense) Random.nextInt(4, 8) else Random.nextInt(2, 5)
+
+        // Cyberpunk 2077 Relic aberration pair: crimson-magenta (#FF0055) + cyber-cyan (#00F0FF) + Matrix green (#00FF66)
+        repeat(sliceCount) {
+            val top = Random.nextFloat() * h
+            val sliceH = (1.5f + Random.nextFloat() * if (intense) 10f else 5.5f) * density
+            val xShift = (Random.nextFloat() - 0.5f) * 28f * density
+            val segLeft = (Random.nextFloat() * w * 0.4f).coerceAtLeast(0f)
+            val segRight = (segLeft + w * (0.35f + Random.nextFloat() * 0.65f)).coerceAtMost(w)
+
+            // Chromatic RGB left-right split (Magenta vs Cyan/Green)
+            bands.add(
+                GlitchBand(
+                    left = (segLeft - kotlin.math.abs(xShift)).coerceAtLeast(0f),
+                    top = top,
+                    right = (segRight - kotlin.math.abs(xShift) * 0.6f).coerceAtMost(w),
+                    bottom = top + sliceH,
+                    color = Color.argb(if (intense) 92 else 70, 255, 0, 85)
+                )
+            )
+            bands.add(
+                GlitchBand(
+                    left = (segLeft + kotlin.math.abs(xShift) * 0.7f).coerceAtLeast(0f),
+                    top = top + 1f * density,
+                    right = (segRight + kotlin.math.abs(xShift)).coerceAtMost(w),
+                    bottom = top + sliceH + 1f * density,
+                    color = if (Random.nextBoolean()) {
+                        Color.argb(if (intense) 96 else 72, 0, 255, 102)
+                    } else {
+                        Color.argb(if (intense) 88 else 64, 0, 240, 255)
+                    }
+                )
+            )
+        }
+
+        // Crisp 1dp white-mint Kiroshi interference hairlines
+        val hairCount = if (intense) 3 else 1
+        repeat(hairCount) {
+            val y = Random.nextFloat() * h
+            bands.add(
+                GlitchBand(
+                    left = 0f,
+                    top = y,
+                    right = w,
+                    bottom = y + 1.2f * density,
+                    color = Color.argb(115, 226, 255, 236)
+                )
+            )
+        }
+
         isGlitchBurst = true
         invalidate()
-        handler.postDelayed({
-            isGlitchBurst = false
-            slices.clear()
-            invalidate()
-        }, 115L)
+        handler.postDelayed(clearBurstRunnable, if (intense) 125L else 105L)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -104,10 +177,10 @@ class MatrixCrtOverlayView @JvmOverloads constructor(
             vignettePaint.shader = LinearGradient(
                 0f, 0f, 0f, h.toFloat(),
                 intArrayOf(
-                    Color.argb(46, 0, 20, 24),
+                    Color.argb(52, 2, 18, 8),
                     Color.TRANSPARENT,
                     Color.TRANSPARENT,
-                    Color.argb(58, 0, 20, 24)
+                    Color.argb(64, 2, 18, 8)
                 ),
                 floatArrayOf(0f, 0.10f, 0.90f, 1f),
                 Shader.TileMode.CLAMP
@@ -128,15 +201,9 @@ class MatrixCrtOverlayView @JvmOverloads constructor(
             canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), vignettePaint)
         }
         if (isGlitchBurst && glitchEnabled) {
-            for (s in slices) {
-                glitchPaint.color = s.color
-                canvas.drawRect(
-                    s.offsetX.coerceAtLeast(0f),
-                    s.top,
-                    (width + s.offsetX).coerceAtMost(width.toFloat()),
-                    s.top + s.height,
-                    glitchPaint
-                )
+            for (b in bands) {
+                glitchPaint.color = b.color
+                canvas.drawRect(b.left, b.top, b.right, b.bottom, glitchPaint)
             }
         }
     }

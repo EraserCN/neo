@@ -89,14 +89,26 @@ class DownloadManagerActivity : AppCompatActivity() {
                 refreshList(list)
             }
         }
+        lifecycleScope.launch {
+            app.browserRepository.settings.collectLatest { s ->
+                val m = s.matrixThemeEnabled
+                MatrixThemeManager.applySubActivityTheme(binding.root, m, binding.toolbar)
+                for (i in 0 until binding.chipGroupCategory.childCount) {
+                    val chip = binding.chipGroupCategory.getChildAt(i) as? Chip ?: continue
+                    MatrixThemeManager.styleChip(chip, m)
+                }
+            }
+        }
     }
 
     private fun setupCategoryChips() {
+        val matrix = (application as NeoApp).browserRepository.settings.value.matrixThemeEnabled
         DownloadCategory.entries.forEach { cat ->
             val chip = Chip(this).apply {
                 text = cat.label
                 isCheckable = true
                 isChecked = (cat == DownloadCategory.ALL)
+                MatrixThemeManager.styleChip(this, matrix)
                 setOnClickListener {
                     selectedCategory = cat
                     refreshList((application as NeoApp).downloadEngine.tasks.value)

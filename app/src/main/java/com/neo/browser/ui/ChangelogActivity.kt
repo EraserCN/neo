@@ -26,8 +26,17 @@ class ChangelogActivity : AppCompatActivity() {
 
     private val releaseHistory = listOf(
         ReleaseNote(
-            version = "v1.0.6",
+            version = "v1.0.7",
             tag = "当前版本",
+            items = listOf(
+                "集成 Dark Reader 网页深色引擎：设置内新增自适应深色模式开关与深色模式网页白名单管理（支持二级菜单快捷加白名单），应用 UI 与网页深色协同适配",
+                "精简地址栏与手势交互：移除下拉刷新与地址栏 SSL 锁标志，将刷新网页/停止加载移至二级菜单，进一步提升纯白/暗色页面下液态玻璃与二级页滑块的可读性",
+                "优化下载管理与设置排版：隐藏下载管理顶部批量操作卡，优化「切换回 System WebView」按钮对齐防止截断；OTA 更新弹窗支持跳过当前版本直至下一版本发布再提示"
+            )
+        ),
+        ReleaseNote(
+            version = "v1.0.6",
+            tag = "历史记录重构",
             items = listOf(
                 "历史记录重构为更紧凑的分时段卡片列表（最近 1 小时 / 今天凌晨·上午·下午·晚上 / 昨天 / 最近 7 天 / 更早），新增时段快捷筛选与多关键词空格匹配搜索"
             )

@@ -54,6 +54,7 @@ import com.neo.browser.NeoApp
 import com.neo.browser.R
 import com.neo.browser.ai.AiSummarizerClient
 import com.neo.browser.browser.BrowserTab
+import com.neo.browser.browser.DarkReaderEngine
 import com.neo.browser.browser.TabCallbacks
 import com.neo.browser.data.BrowserSettings
 import com.neo.browser.data.SearchEngine
@@ -267,6 +268,10 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             Toast.makeText(this, if (next) "已开启广告拦截" else "已关闭广告拦截", Toast.LENGTH_SHORT).show()
         }
 
+        binding.startPageOverlay.setOnScrollChangeListener { _, _, _, _, _ ->
+            binding.matrixCrtOverlay.notifyScrolling()
+        }
+
         // Layout order: neo -> 留白(homeTopSpacer) -> 搜索栏 -> 书签栏 -> 留白(homeFoldSpacer) -> 其他设置
         // Ensure 其他设置 starts strictly below startPageOverlay.height so it never overlaps bottomBar
         binding.startPageOverlay.viewTreeObserver.addOnGlobalLayoutListener {
@@ -305,34 +310,12 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     @SuppressLint("ClickableViewAccessibility")
     private fun setupBottomBarAndGestures() {
-        binding.swipeRefresh.setOnChildScrollUpCallback { _, _ ->
-            val tab = currentTab()
-            tab == null || tab.isHome || tab.surfaceView.scrollY > 0
-        }
-        binding.swipeRefresh.setOnRefreshListener {
-            val tab = currentTab()
-            if (tab != null && !tab.isHome) {
-                tab.reload()
-            } else {
-                binding.swipeRefresh.isRefreshing = false
-            }
-        }
-
         binding.bottomBarDock.background = LiquidGlassDrawable(this, cornerDp = 28f, isInnerPill = false, isMatrixTheme = false)
         binding.addressBarPill.background = LiquidGlassDrawable(this, cornerDp = 26f, isInnerPill = true, isMatrixTheme = false)
 
         binding.btnQuickNewTab.setOnClickListener {
             HapticHelper.tick(it)
             openNewTab(BrowserTab.HOME_URL, incognito = false, switchTo = true)
-        }
-
-        binding.btnRefreshStop.setOnClickListener {
-            val tab = currentTab() ?: return@setOnClickListener
-            if (tab.progress in 1..99 && !tab.isHome) {
-                tab.stopLoading()
-            } else if (!tab.isHome) {
-                tab.reload()
-            }
         }
 
         binding.btnTabs.setOnClickListener {
@@ -1012,14 +995,10 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             isMatrixTheme = enabled
         )
         binding.tvAddressTitle.setTextColor(if (enabled) MatrixThemeManager.TEXT_PRIMARY else onSurface)
-        binding.ivSecurity.imageTintList = android.content.res.ColorStateList.valueOf(
-            if (enabled) MatrixThemeManager.TEXT_SECONDARY else onMuted
-        )
         val iconTint = android.content.res.ColorStateList.valueOf(
             if (enabled) MatrixThemeManager.TEXT_PRIMARY else onSurface
         )
         binding.btnQuickNewTab.imageTintList = iconTint
-        binding.btnRefreshStop.imageTintList = iconTint
         binding.ivMenuIcon.imageTintList = android.content.res.ColorStateList.valueOf(
             if (enabled) MatrixThemeManager.ACCENT_CYAN else onSurface
         )
@@ -1035,9 +1014,13 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             binding.tvTabCount.background = ContextCompat.getDrawable(this, R.drawable.bg_pill)
         }
         binding.viewAddressProgress.setBackgroundColor(
-            if (enabled) android.graphics.Color.argb(56, 0, 255, 209)
+            if (enabled) android.graphics.Color.argb(60, 0, 255, 102)
             else android.graphics.Color.parseColor("#26EB0028")
         )
+
+        binding.searchOverlay.setBackgroundColor(if (enabled) MatrixThemeManager.BG_CANVAS else surface)
+        binding.etSearchInput.setTextColor(if (enabled) MatrixThemeManager.TEXT_PRIMARY else onSurface)
+        binding.etSearchInput.setHintTextColor(if (enabled) MatrixThemeManager.TEXT_SECONDARY else onMuted)
 
         // Floating AI prompt, AI Siri card, Find bar & AMO banner
         MatrixThemeManager.applyCardColors(binding.btnAiFloatingPrompt, enabled, R.drawable.bg_capsule_dock, cornerDp = 20f, strokeColor = MatrixThemeManager.BORDER_CYAN)
@@ -1064,15 +1047,31 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         binding.btnFindNext.imageTintList = iconTint
         binding.btnFindClose.imageTintList = iconTint
 
+        updateMatrixGlitchState()
         if (enabled) {
             binding.matrixCrtOverlay.triggerGlitchBurst()
         }
     }
 
+    private fun updateMatrixGlitchState() {
+        val tab = currentTab()
+        val active = app.browserRepository.settings.value.matrixThemeEnabled &&
+            tab != null &&
+            !tab.isHome &&
+            (!tab.isSurfaceReadyForDisplay || tab.progress in 1..99)
+        binding.matrixCrtOverlay.setWebLoadingOrBlankWait(active)
+    }
+
     private fun observeRepositories() {
         lifecycleScope.launch {
             app.browserRepository.settings.collectLatest { settings ->
-                tabs.forEach { it.applySettings(settings) }
+                DarkReaderEngine.applyAppNightMode(settings)
+                tabs.forEach { tab ->
+                    tab.applySettings(settings)
+                    if (!tab.isHome) {
+                        DarkReaderEngine.applyToTab(this@MainActivity, tab, settings)
+                    }
+                }
                 val engine = SearchEngine.fromId(settings.searchEngineId)
                 binding.ivStartEngineIcon.setImageResource(engineIconRes(engine))
                 binding.cardSpeedDial.visibility = if (settings.homepageShowSpeedDial) View.VISIBLE else View.GONE
@@ -1212,29 +1211,17 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             tab.surfaceView.visibility = View.GONE
             binding.viewAddressProgress.visibility = View.GONE
             binding.tvAddressTitle.text = if (tab.isIncognito) "无痕浏览 · 搜索或输入网址" else "搜索或输入网址"
-            binding.ivSecurity.setImageResource(if (tab.isIncognito) R.drawable.ic_incognito else R.drawable.ic_search)
-            binding.btnRefreshStop.setImageResource(R.drawable.ic_refresh)
         } else {
             binding.startPageOverlay.visibility = View.GONE
             tab.surfaceView.visibility = if (tab.isSurfaceReadyForDisplay) View.VISIBLE else View.INVISIBLE
             binding.tvAddressTitle.text = tab.title.ifBlank { tab.currentUrl }
-            val isSecure = tab.currentUrl.startsWith("https://")
-            binding.ivSecurity.setImageResource(
-                when {
-                    tab.isIncognito -> R.drawable.ic_incognito
-                    isSecure -> R.drawable.ic_lock
-                    else -> R.drawable.ic_search
-                }
-            )
-            binding.btnRefreshStop.setImageResource(
-                if (tab.progress in 1..99) R.drawable.ic_close else R.drawable.ic_refresh
-            )
         }
 
         binding.tvStartIncognitoBadge.visibility = if (tab.isIncognito) View.VISIBLE else View.GONE
         binding.tvStartAdCount.text = "已拦截 $blockedAdsCount 次广告"
         binding.btnQuickNewTab.visibility = if (tab.isHome) View.GONE else View.VISIBLE
         updateBackCallbackState()
+        updateMatrixGlitchState()
     }
 
     private fun updateTabBadge() {
@@ -1253,6 +1240,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
         tab.surface.setOnScrollChangeListener { scrollY, oldScrollY ->
             if (currentTab()?.id != tab.id || tab.isHome) return@setOnScrollChangeListener
+            binding.matrixCrtOverlay.notifyScrolling()
             if (scrollY <= 16) {
                 setBottomBarVisible(true)
             } else if (scrollY - oldScrollY > 18) {
@@ -1569,6 +1557,18 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
         val tab = currentTab()
         val settings = app.browserRepository.settings.value
+        val matrix = settings.matrixThemeEnabled
+
+        if (matrix) {
+            b.root.setBackgroundColor(MatrixThemeManager.BG_CANVAS)
+            MatrixThemeManager.styleChip(b.chipToggleIncognito, true)
+            MatrixThemeManager.styleChip(b.chipToggleDarkWeb, true)
+            MatrixThemeManager.styleChip(b.chipToggleDesktop, true)
+            MatrixThemeManager.styleChip(b.chipToggleAdBlock, true)
+            MatrixThemeManager.styleChip(b.chipToggleNoImage, true)
+            val cardParent = b.menuGrid.parent as? View
+            cardParent?.let { MatrixThemeManager.applyCardColors(it, true, R.drawable.bg_card, cornerDp = 20f) }
+        }
 
         b.chipToggleIncognito.isChecked = tab?.isIncognito == true
         b.chipToggleDarkWeb.isChecked = settings.forceDarkWeb
@@ -1585,7 +1585,11 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         b.chipToggleDarkWeb.setOnClickListener {
             val next = !app.browserRepository.settings.value.forceDarkWeb
             app.browserRepository.updateSettings { it.copy(forceDarkWeb = next) }
-            currentTab()?.reload()
+            val updated = app.browserRepository.settings.value
+            DarkReaderEngine.applyAppNightMode(updated)
+            tab?.let { t ->
+                if (!t.isHome) DarkReaderEngine.applyToTab(this, t, updated)
+            }
         }
         b.chipToggleDesktop.setOnClickListener {
             if (tab != null) {
@@ -1624,7 +1628,21 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             val action: () -> Unit
         )
 
+        val isLoading = tab != null && !tab.isHome && tab.progress in 1..99
+        val isWhitelisted = tab != null && !tab.isHome && app.browserRepository.isDarkWhitelisted(tab.currentUrl)
         val entries = listOf(
+            MenuEntry(
+                if (isLoading) "停止加载" else "刷新网页",
+                if (isLoading) R.drawable.ic_close else R.drawable.ic_refresh
+            ) {
+                if (tab == null || tab.isHome) {
+                    Toast.makeText(this, "当前处于主页", Toast.LENGTH_SHORT).show()
+                } else if (isLoading) {
+                    tab.stopLoading()
+                } else {
+                    tab.reload()
+                }
+            },
             MenuEntry("AI 总结", R.drawable.ic_chatgpt) {
                 if (tab == null || tab.isHome) {
                     Toast.makeText(this, "请先打开一个网页再使用 AI 总结", Toast.LENGTH_SHORT).show()
@@ -1690,12 +1708,36 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             MenuEntry("字体缩放", R.drawable.ic_zoom) {
                 showTextZoomDialog()
             },
+            MenuEntry("后退", R.drawable.ic_back) {
+                tab?.goBack()
+                syncUiToActiveTab()
+            },
             MenuEntry("前进", R.drawable.ic_forward) {
                 tab?.goForward()
                 syncUiToActiveTab()
             },
+            MenuEntry("返回主页", R.drawable.ic_home) {
+                tab?.goHome()
+                syncUiToActiveTab()
+            },
             MenuEntry("网页源码", R.drawable.ic_code) {
                 showPageSourceDialog()
+            },
+            MenuEntry(
+                if (isWhitelisted) "移出深色白名单" else "深色白名单",
+                R.drawable.ic_dark_mode
+            ) {
+                if (tab == null || tab.isHome) {
+                    Toast.makeText(this, "可在设置 → 深色模式网页白名单 中管理", Toast.LENGTH_SHORT).show()
+                } else {
+                    val added = app.browserRepository.toggleDarkWhitelist(tab.currentUrl)
+                    DarkReaderEngine.applyToTab(this, tab, app.browserRepository.settings.value)
+                    Toast.makeText(
+                        this,
+                        if (added) "已加入深色白名单，保留原色" else "已移出深色白名单",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
             },
             MenuEntry("添加到首页", R.drawable.ic_add) {
                 if (tab != null && !tab.isHome) {
@@ -1714,6 +1756,10 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             val itemBinding = ItemGridMenuBinding.inflate(layoutInflater, b.menuGrid, false)
             itemBinding.tvMenuItemTitle.text = entry.title
             itemBinding.ivMenuItemIcon.setImageResource(entry.iconRes)
+            if (matrix) {
+                itemBinding.tvMenuItemTitle.setTextColor(MatrixThemeManager.TEXT_PRIMARY)
+                itemBinding.ivMenuItemIcon.imageTintList = android.content.res.ColorStateList.valueOf(MatrixThemeManager.ACCENT_CYAN)
+            }
             if (!entry.badge.isNullOrBlank()) {
                 itemBinding.tvMenuItemBadge.visibility = View.VISIBLE
                 itemBinding.tvMenuItemBadge.text = entry.badge
@@ -2027,16 +2073,14 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     override fun onTabProgressChanged(tabId: Int, progress: Int) {
         if (currentTab()?.id != tabId) return
         val tab = currentTab() ?: return
+        updateMatrixGlitchState()
         if (tab.isHome || progress >= 100) {
             binding.viewAddressProgress.visibility = View.GONE
             binding.viewAddressProgress.scaleX = 0f
-            binding.swipeRefresh.isRefreshing = false
-            binding.btnRefreshStop.setImageResource(R.drawable.ic_refresh)
         } else {
             binding.viewAddressProgress.visibility = View.VISIBLE
             binding.viewAddressProgress.pivotX = 0f
             binding.viewAddressProgress.scaleX = (progress / 100f).coerceIn(0.04f, 1f)
-            binding.btnRefreshStop.setImageResource(R.drawable.ic_close)
             val key = "$tabId:${tab.currentUrl}"
             if (progress >= 80 && app.browserRepository.settings.value.aiAutoPromptEnabled &&
                 binding.aiSummaryOverlay.visibility != View.VISIBLE &&
@@ -2070,13 +2114,21 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         }
     }
 
+    override fun onTabPageCommitVisible(tabId: Int, url: String) {
+        val tab = tabs.firstOrNull { it.id == tabId } ?: return
+        DarkReaderEngine.applyToTab(this, tab, app.browserRepository.settings.value)
+        if (currentTab()?.id == tabId) {
+            updateMatrixGlitchState()
+        }
+    }
+
     override fun onTabPageFinished(tabId: Int, url: String) {
         val tab = tabs.firstOrNull { it.id == tabId } ?: return
+        DarkReaderEngine.applyToTab(this, tab, app.browserRepository.settings.value)
         if (!tab.isIncognito) {
             app.browserRepository.addHistory(tab.title, url)
         }
         if (currentTab()?.id == tabId) {
-            binding.swipeRefresh.isRefreshing = false
             syncUiToActiveTab()
             if (url.contains("addons.mozilla.org", ignoreCase = true)) {
                 checkAmoPageForAddon(url)
