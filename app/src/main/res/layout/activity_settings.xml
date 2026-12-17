@@ -194,7 +194,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="浏览器标识 (UA)"
+                        android:text="浏览器标识"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="15sp" />
 
@@ -272,7 +272,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="自适应深色模式（跟随系统 / Dark Reader）"
+                        android:text="自适应深色模式"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="15sp" />
 
@@ -297,7 +297,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="强制网页深色模式 (Dark Reader)"
+                        android:text="强制网页深色模式"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="15sp" />
 
@@ -395,7 +395,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="Matrix Mode（黑绿深色主题）"
+                        android:text="Matrix Mode"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="15sp" />
 
@@ -588,7 +588,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="检查更新 (OTA)"
+                        android:text="检查更新"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="15sp" />
 
@@ -596,7 +596,7 @@
                         android:id="@+id/tvUpdateStatus"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="支持增量更新  ›"
+                        android:text="已是最新版本"
                         android:textColor="@color/neo_on_surface_muted"
                         android:textSize="13sp" />
                 </LinearLayout>

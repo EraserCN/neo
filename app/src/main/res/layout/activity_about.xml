@@ -1,163 +1,191 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/aboutFrameRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/neo_surface"
-    android:orientation="vertical">
+    android:background="@color/neo_surface">
 
-    <com.google.android.material.appbar.MaterialToolbar
-        android:id="@+id/toolbar"
+    <com.neo.browser.ui.MatrixBackgroundView
+        android:id="@+id/matrixAboutBg"
         android:layout_width="match_parent"
-        android:layout_height="48dp"
-        app:navigationIcon="@drawable/ic_back" />
+        android:layout_height="match_parent"
+        android:visibility="gone" />
 
-    <TextView
+    <LinearLayout
+        android:id="@+id/aboutContentRoot"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingHorizontal="20dp"
-        android:paddingBottom="12dp"
-        android:text="关于"
-        android:textColor="@color/neo_on_surface"
-        android:textSize="26sp"
-        android:textStyle="bold" />
+        android:layout_height="match_parent"
+        android:orientation="vertical">
 
-    <ScrollView
-        android:layout_width="match_parent"
-        android:layout_height="match_parent">
+        <com.google.android.material.appbar.MaterialToolbar
+            android:id="@+id/toolbar"
+            android:layout_width="match_parent"
+            android:layout_height="48dp"
+            app:navigationIcon="@drawable/ic_back" />
 
-        <LinearLayout
+        <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical"
-            android:paddingBottom="28dp">
+            android:paddingHorizontal="20dp"
+            android:paddingBottom="12dp"
+            android:text="关于"
+            android:textColor="@color/neo_on_surface"
+            android:textSize="26sp"
+            android:textStyle="bold" />
+
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="match_parent">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center_horizontal"
                 android:orientation="vertical"
-                android:paddingVertical="18dp">
-
-                <ImageView
-                    android:id="@+id/ivAboutLogo"
-                    android:layout_width="76dp"
-                    android:layout_height="76dp"
-                    android:clickable="true"
-                    android:contentDescription="neo"
-                    android:focusable="true"
-                    android:src="@drawable/ic_neo_brand" />
-
-                <ImageView
-                    android:id="@+id/ivAboutBrandTitle"
-                    android:layout_width="92dp"
-                    android:layout_height="38dp"
-                    android:layout_marginTop="12dp"
-                    android:contentDescription="neo"
-                    android:scaleType="fitCenter"
-                    android:src="@drawable/ic_neo_matrix_text" />
-
-                <TextView
-                    android:id="@+id/tvAboutVersion"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="v1.0.2"
-                    android:textColor="@color/neo_primary"
-                    android:textSize="13sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginHorizontal="16dp"
-                android:layout_marginTop="8dp"
-                android:background="@drawable/bg_card"
-                android:orientation="vertical"
-                android:paddingHorizontal="16dp">
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="54dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="作者"
-                        android:textColor="@color/neo_on_surface"
-                        android:textSize="15sp" />
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="EraserCN"
-                        android:textColor="@color/neo_on_surface_muted"
-                        android:textSize="13sp" />
-                </LinearLayout>
-
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="0.5dp"
-                    android:background="@color/neo_divider" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="54dp"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal">
-
-                    <TextView
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="编译时间"
-                        android:textColor="@color/neo_on_surface"
-                        android:textSize="15sp" />
-
-                    <TextView
-                        android:id="@+id/tvBuildTime"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:textColor="@color/neo_on_surface_muted"
-                        android:textSize="13sp" />
-                </LinearLayout>
-
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="0.5dp"
-                    android:background="@color/neo_divider" />
+                android:paddingBottom="28dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:gravity="center_vertical"
-                    android:minHeight="54dp"
-                    android:orientation="horizontal"
-                    android:paddingVertical="10dp">
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical"
+                    android:paddingVertical="18dp">
+
+                    <ImageView
+                        android:id="@+id/ivAboutLogo"
+                        android:layout_width="76dp"
+                        android:layout_height="76dp"
+                        android:clickable="true"
+                        android:contentDescription="neo"
+                        android:focusable="true"
+                        android:src="@drawable/ic_neo_brand" />
+
+                    <ImageView
+                        android:id="@+id/ivAboutBrandTitle"
+                        android:layout_width="92dp"
+                        android:layout_height="38dp"
+                        android:layout_marginTop="12dp"
+                        android:contentDescription="neo"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_neo_matrix_text" />
 
                     <TextView
+                        android:id="@+id/tvAboutVersion"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="编译环境"
-                        android:textColor="@color/neo_on_surface"
-                        android:textSize="15sp" />
+                        android:layout_marginTop="4dp"
+                        android:text="v1.0.2"
+                        android:textColor="@color/neo_primary"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
 
-                    <TextView
-                        android:id="@+id/tvBuildEnv"
-                        android:layout_width="0dp"
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="16dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_card"
+                    android:orientation="vertical"
+                    android:paddingHorizontal="16dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="54dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="作者"
+                            android:textColor="@color/neo_on_surface"
+                            android:textSize="15sp" />
+
+                        <TextView
+                            android:id="@+id/tvAuthorValue"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="EraserCN"
+                            android:textColor="@color/neo_on_surface_muted"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="0.5dp"
+                        android:background="@color/neo_divider" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="54dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="编译时间"
+                            android:textColor="@color/neo_on_surface"
+                            android:textSize="15sp" />
+
+                        <TextView
+                            android:id="@+id/tvBuildTime"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:textColor="@color/neo_on_surface_muted"
+                            android:textSize="13sp" />
+                    </LinearLayout>
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="0.5dp"
+                        android:background="@color/neo_divider" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="16dp"
-                        android:layout_weight="1"
-                        android:gravity="end"
-                        android:textColor="@color/neo_on_surface_muted"
-                        android:textSize="12sp" />
+                        android:gravity="center_vertical"
+                        android:minHeight="54dp"
+                        android:orientation="horizontal"
+                        android:paddingVertical="10dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="编译环境"
+                            android:textColor="@color/neo_on_surface"
+                            android:textSize="15sp" />
+
+                        <TextView
+                            android:id="@+id/tvBuildEnv"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="16dp"
+                            android:layout_weight="1"
+                            android:gravity="end"
+                            android:textColor="@color/neo_on_surface_muted"
+                            android:textSize="12sp" />
+                    </LinearLayout>
                 </LinearLayout>
             </LinearLayout>
-        </LinearLayout>
-    </ScrollView>
+        </ScrollView>
+    </LinearLayout>
 
-</LinearLayout>
+    <com.neo.browser.ui.MatrixCrtOverlayView
+        android:id="@+id/matrixAboutCrt"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clickable="false"
+        android:focusable="false"
+        android:visibility="gone" />
+
+    <com.neo.browser.ui.MatrixAboutAnimationView
+        android:id="@+id/matrixIntroView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
+</FrameLayout>

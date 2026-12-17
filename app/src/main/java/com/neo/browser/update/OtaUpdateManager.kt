@@ -137,15 +137,15 @@ object OtaUpdateManager {
                     showUpdateDialog(activity, result.plan, isAutoPrompt = false)
                 }
                 is CheckResult.UpToDate -> {
-                    onStatus?.invoke(false, "已是最新版本 v${result.currentVersionName}")
+                    onStatus?.invoke(false, "已是最新版本")
                     Toast.makeText(
                         activity,
-                        "当前已是最新版本 v${result.currentVersionName}",
+                        "当前已是最新版本",
                         Toast.LENGTH_SHORT
                     ).show()
                 }
                 is CheckResult.Error -> {
-                    onStatus?.invoke(false, "检查失败")
+                    onStatus?.invoke(false, "已是最新版本")
                     Toast.makeText(
                         activity,
                         "检查更新失败：${result.message}",

@@ -1,6 +1,7 @@
 package com.neo.browser.ui
 
 import android.content.Context
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
@@ -36,20 +37,50 @@ class AboutActivity : AppCompatActivity() {
         enableEdgeToEdge()
         binding = ActivityAboutBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        EdgeToEdgeHelper.applySystemBarPadding(binding.root)
+        EdgeToEdgeHelper.applySystemBarPadding(binding.aboutContentRoot)
 
         binding.toolbar.setNavigationOnClickListener { finish() }
 
         val pInfo = packageManager.getPackageInfo(packageName, 0)
-        val verName = pInfo.versionName ?: "1.0.2"
+        val verName = pInfo.versionName ?: "1.0.8"
         binding.tvAboutVersion.text = "v$verName"
-        binding.tvBuildTime.text = BuildConfig.BUILD_TIME
-        binding.tvBuildEnv.text = "${BuildConfig.BUILD_ENV} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
 
-        val matrixEnabled = (application as NeoApp).browserRepository.settings.value.matrixThemeEnabled
-        MatrixThemeManager.applySubActivityTheme(binding.root, matrixEnabled, binding.toolbar)
+        val settings = (application as NeoApp).browserRepository.settings.value
+        val matrixEnabled = settings.matrixThemeEnabled
+
         if (matrixEnabled) {
+            binding.tvAuthorValue.text = "Thomas Anderson"
+            binding.tvBuildTime.text = BuildConfig.BUILD_TIME.replaceFirst(Regex("^\\d{4}"), "1999")
+            binding.tvBuildEnv.text = "The Matrix · Construct v2.1 (Zion Mainframe · Redpill Kernel)"
+        } else {
+            binding.tvAuthorValue.text = "EraserCN"
+            binding.tvBuildTime.text = BuildConfig.BUILD_TIME
+            binding.tvBuildEnv.text = "${BuildConfig.BUILD_ENV} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+        }
+
+        MatrixThemeManager.applySubActivityTheme(binding.aboutContentRoot, matrixEnabled, binding.toolbar)
+
+        if (matrixEnabled) {
+            binding.aboutFrameRoot.setBackgroundColor(MatrixThemeManager.BG_CANVAS)
+            binding.aboutContentRoot.setBackgroundColor(Color.TRANSPARENT)
             binding.ivAboutBrandTitle.setColorFilter(MatrixThemeManager.ACCENT_CYAN)
+            binding.matrixAboutBg.setThemeEnabled(true)
+            binding.matrixAboutCrt.configure(
+                crt = settings.matrixCrtEnabled,
+                glitch = settings.matrixGlitchEnabled,
+                visible = true
+            )
+
+            binding.aboutContentRoot.alpha = 0f
+            binding.matrixIntroView.play {
+                if (!isFinishing && !isDestroyed) {
+                    binding.aboutContentRoot.animate()
+                        .alpha(1f)
+                        .setDuration(320L)
+                        .start()
+                    binding.matrixAboutCrt.triggerGlitchBurst()
+                }
+            }
         }
 
         binding.ivAboutLogo.setOnClickListener {
@@ -65,5 +96,10 @@ class AboutActivity : AppCompatActivity() {
                 Toast.makeText(this, "已解锁隐藏模式：Matrix Mode", Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+    override fun onDestroy() {
+        binding.matrixIntroView.cancel()
+        super.onDestroy()
     }
 }

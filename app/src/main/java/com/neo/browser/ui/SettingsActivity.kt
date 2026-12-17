@@ -73,7 +73,7 @@ class SettingsActivity : AppCompatActivity() {
                 binding.swEdgeSwipe.isChecked = s.edgeSwipeNavigation
                 binding.swAdaptiveDark.isChecked = s.adaptiveDarkModeEnabled
                 binding.swDarkWeb.isChecked = s.forceDarkWeb
-                binding.tvDarkWhitelistCount.text = "${s.darkModeWhitelist.size} 个网站  ›"
+                binding.tvDarkWhitelistCount.text = "${s.darkModeWhitelist.size} 个"
                 binding.swAiAutoPrompt.isChecked = s.aiAutoPromptEnabled
                 binding.swMatrixTheme.isChecked = s.matrixThemeEnabled
                 binding.swMatrixCrt.isChecked = s.matrixCrtEnabled
@@ -108,7 +108,7 @@ class SettingsActivity : AppCompatActivity() {
             val labels = presets.map { it.displayName }.toTypedArray()
             val curIdx = presets.indexOf(UserAgentPreset.fromId(repo.settings.value.userAgentPresetId))
             MaterialAlertDialogBuilder(this)
-                .setTitle("浏览器标识 (User-Agent)")
+                .setTitle("浏览器标识")
                 .setSingleChoiceItems(labels, curIdx) { d, which ->
                     repo.updateSettings { it.copy(userAgentPresetId = presets[which].id) }
                     d.dismiss()
@@ -204,7 +204,18 @@ class SettingsActivity : AppCompatActivity() {
         binding.rowCheckUpdate.setOnClickListener {
             OtaUpdateManager.checkManually(this) { checking, summary ->
                 binding.rowCheckUpdate.isEnabled = !checking
-                binding.tvUpdateStatus.text = "$summary  ›"
+                binding.tvUpdateStatus.text = summary
+            }
+        }
+
+        // Silently populate the right-side status pill on open
+        lifecycleScope.launch {
+            val res = withContext(Dispatchers.IO) { OtaUpdateManager.checkForUpdate(this@SettingsActivity) }
+            if (!isFinishing && !isDestroyed) {
+                binding.tvUpdateStatus.text = when (res) {
+                    is OtaUpdateManager.CheckResult.Available -> "发现新版本 v${res.plan.versionName}"
+                    else -> "已是最新版本"
+                }
             }
         }
 
@@ -344,18 +355,18 @@ class SettingsActivity : AppCompatActivity() {
 
         if (active == EngineType.GECKO) {
             binding.tvCurrentEngine.text = "当前内核：GeckoView"
-            binding.tvEngineStatus.text = "插件已启用 · v${pluginVer ?: "1.0.1"}（原生支持 Firefox 扩展）"
+            binding.tvEngineStatus.text = "已启用 · v${pluginVer ?: "1.0.8"}"
             binding.btnSwitchEngine.text = "切换回 System WebView"
             binding.btnSecondaryEngineAction.text = "卸载插件"
         } else if (installed) {
             binding.tvCurrentEngine.text = "当前内核：System WebView"
-            binding.tvEngineStatus.text = "GeckoView 插件已安装 · v${pluginVer ?: "1.0.1"}，可随时切换"
+            binding.tvEngineStatus.text = "已安装 · v${pluginVer ?: "1.0.8"}"
             binding.btnSwitchEngine.text = "切换至 GeckoView"
             binding.btnSecondaryEngineAction.text = "卸载插件"
         } else {
             binding.tvCurrentEngine.text = "当前内核：System WebView"
-            val errHint = GeckoPluginLoader.injectionError?.let { "（上次加载失败：$it）" }.orEmpty()
-            binding.tvEngineStatus.text = "GeckoView 插件未安装 · 当前轻量模式 (~5.5 MB)$errHint"
+            val errHint = GeckoPluginLoader.injectionError?.let { " · $it" }.orEmpty()
+            binding.tvEngineStatus.text = "未安装$errHint"
             binding.btnSwitchEngine.text = "下载并安装 GeckoView"
             binding.btnSecondaryEngineAction.text = "本地安装"
         }
