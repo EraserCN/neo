@@ -21,6 +21,7 @@
     <string name="addon_install_hint">Tap to download and install into Neo Browser</string>
     <string name="install_addon">Install</string>
     <string name="ai_summarize">AI Summary</string>
+    <string name="ai_smart">AI Smart</string>
     <string name="find_in_page_hint">Find in page...</string>
     <string name="clipboard_tag">Clipboard</string>
     <string name="visit_action">Go →</string>
@@ -67,6 +68,8 @@
     <string name="ai_auto_prompt">Auto AI Summary Button</string>
     <string name="home_pill_badge">Homepage Engine Pill</string>
     <string name="bottom_glass_opacity">Bottom Bar Glass Opacity</string>
+    <string name="dock_button_scale">Bottom Bar Button Size</string>
+    <string name="top_bar_mode">Dock at Top (Chrome-style)</string>
     <string name="app_language">Language</string>
     <string name="lang_system">Follow System</string>
     <string name="lang_zh">简体中文</string>
@@ -135,6 +138,19 @@
     <string name="ai_done_fmt">%1$s summary complete</string>
     <string name="ai_retry">Retry</string>
 
+    <!-- Ask AI (homepage) -->
+    <string name="ask_ai_home">Ask AI</string>
+    <string name="ai_ask_title">Ask AI</string>
+    <string name="ai_question_hint">Type your question...</string>
+    <string name="ai_ask_send">Ask</string>
+    <string name="ai_answering_fmt">%1$s is answering...</string>
+    <string name="ai_answer_done_fmt">%1$s answer complete</string>
+
+    <!-- Update banner -->
+    <string name="banner_update_desc">Update announcement</string>
+    <string name="banner_dismiss">Dismiss</string>
+    <string name="banner_update_fmt">New version v%1$s available · Tap to update</string>
+
     <!-- Settings misc -->
     <string name="whitelist_count_fmt">%1$d</string>
     <string name="threads_fmt">%1$d threads</string>
@@ -182,4 +198,34 @@
     <string name="whitelist_add">Add</string>
     <string name="whitelist_added_fmt">Added to whitelist: %1$s</string>
     <string name="whitelist_invalid">Invalid domain or already whitelisted</string>
+
+    <!-- Secondary menu (grid menu) & tab switcher -->
+    <string name="menu_stop_loading">Stop loading</string>
+    <string name="menu_refresh">Refresh page</string>
+    <string name="toast_on_home">You are on the home page</string>
+    <string name="toast_ai_need_page">Open a webpage first to use AI Summary</string>
+    <string name="menu_bookmarked">Bookmarked</string>
+    <string name="menu_add_bookmark">Add bookmark</string>
+    <string name="toast_home_cannot_bookmark">Home page cannot be bookmarked</string>
+    <string name="toast_bookmark_added">Added to bookmarks</string>
+    <string name="toast_bookmark_removed">Bookmark removed</string>
+    <string name="menu_bookmarks_history">Bookmarks / History</string>
+    <string name="menu_find_in_page">Find in page</string>
+    <string name="menu_share_link">Share link</string>
+    <string name="share_webpage_title">Share webpage</string>
+    <string name="menu_font_zoom">Font size</string>
+    <string name="menu_back">Back</string>
+    <string name="menu_forward">Forward</string>
+    <string name="menu_go_home">Go home</string>
+    <string name="menu_page_source">Page source</string>
+    <string name="menu_dark_whitelist_add">Dark whitelist</string>
+    <string name="menu_dark_whitelist_remove">Remove from dark whitelist</string>
+    <string name="toast_whitelist_manage_hint">Manage in Settings → Dark Mode Whitelist</string>
+    <string name="toast_dark_whitelist_added">Added to dark whitelist, original colors kept</string>
+    <string name="toast_dark_whitelist_removed">Removed from dark whitelist</string>
+    <string name="menu_add_to_home">Add to home</string>
+    <string name="toast_speed_dial_added">Added to home shortcuts</string>
+    <string name="tabs_header_fmt">Tabs (%1$d)</string>
+    <string name="tab_fallback_home">Home</string>
+    <string name="tab_fallback_page">Webpage</string>
 </resources>

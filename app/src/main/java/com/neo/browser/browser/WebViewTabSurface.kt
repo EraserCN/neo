@@ -333,6 +333,30 @@ class WebViewTabSurface(
                     extensionManager.injectContentScripts(wv, tabId, url, "document_end", bridgeToken)
                     extensionManager.notifyTabUpdated(tabId, url, pageTitle, "complete")
                     callbacks.onPageFinished(url)
+
+                    // Extract theme color
+                    view?.evaluateJavascript(
+                        "(function() { " +
+                                "var meta = document.querySelector('meta[name=\"theme-color\"]'); " +
+                                "return meta ? meta.getAttribute('content') : null; " +
+                                "})()"
+                    ) { result ->
+                        val colorStr = result?.trim('\"')?.takeIf { it != "null" }
+                        if (colorStr != null) {
+                            try {
+                                val color = android.graphics.Color.parseColor(
+                                    if (colorStr.startsWith("#")) colorStr else {
+                                        if (colorStr.length == 3 || colorStr.length == 6) "#$colorStr" else colorStr
+                                    }
+                                )
+                                callbacks.onThemeColorChanged(color)
+                            } catch (_: Exception) {
+                                callbacks.onThemeColorChanged(0)
+                            }
+                        } else {
+                            callbacks.onThemeColorChanged(0)
+                        }
+                    }
                 }
             }
         }
@@ -444,6 +468,47 @@ class WebViewTabSurface(
         canvas.scale(scale, scale)
         webView.draw(canvas)
         return bmp
+    }
+
+    override fun playMedia() {
+        evaluateJavascript(
+            "(function(){try{var m=null;var els=document.querySelectorAll('video,audio');" +
+                    "for(var i=0;i<els.length;i++){var e=els[i];if(!e.paused){m=e;break}}" +
+                    "if(!m&&els.length>0)m=els[0];" +
+                    "if(m){var p=m.play();if(p&&p.catch)p.catch(function(){});}}catch(e){}})()",
+            null
+        )
+    }
+
+    override fun pauseMedia() {
+        evaluateJavascript(
+            "(function(){try{var m=null;var els=document.querySelectorAll('video,audio');" +
+                    "for(var i=0;i<els.length;i++){var e=els[i];if(!e.paused){m=e;break}}" +
+                    "if(!m&&els.length>0)m=els[0];" +
+                    "if(m)m.pause();}catch(e){}})()",
+            null
+        )
+    }
+
+    override fun seekMedia(positionMs: Long) {
+        evaluateJavascript(
+            "(function(){try{var m=null;var els=document.querySelectorAll('video,audio');" +
+                    "for(var i=0;i<els.length;i++){var e=els[i];if(!e.paused){m=e;break}}" +
+                    "if(!m&&els.length>0)m=els[0];" +
+                    "if(m)m.currentTime=${positionMs / 1000.0};}catch(e){}})()",
+            null
+        )
+    }
+
+    companion object {
+        /** 查询页面内活动媒体元素状态，返回 JSON 或 null（供系统媒体会话轮询）。 */
+        const val MEDIA_STATE_JS =
+            "(function(){try{var m=null;var els=document.querySelectorAll('video,audio');" +
+                    "for(var i=0;i<els.length;i++){var e=els[i];if(!e.paused&&e.duration>0){m=e;break}}" +
+                    "if(!m){for(var j=0;j<els.length;j++){var e2=els[j];if(e2.src||e2.currentSrc){m=e2;break}}}" +
+                    "if(!m)return null;" +
+                    "return JSON.stringify({p:!m.paused,d:m.duration||0,c:m.currentTime||0});" +
+                    "}catch(e){return null}})()"
     }
 
     override fun destroy() {

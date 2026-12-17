@@ -72,7 +72,11 @@ interface EngineTabCallbacks {
     fun onJsPrompt(message: String, defaultValue: String, onResult: (String?) -> Unit)
     fun onBlockedAdIncrement()
     fun onLongPressLinkOrImage(url: String?, imageUrl: String?)
+    fun onThemeColorChanged(color: Int)
     fun onHistoryStateChanged(canGoBack: Boolean, canGoForward: Boolean)
+
+    /** 网页媒体播放状态变化（用于同步系统媒体会话）。默认空实现。 */
+    fun onMediaSessionEvent(playing: Boolean, title: String?, artist: String?, durationMs: Long) {}
 }
 
 interface EngineTabSurface {
@@ -99,6 +103,11 @@ interface EngineTabSurface {
     fun setOnScrollChangeListener(listener: (scrollY: Int, oldScrollY: Int) -> Unit)
     fun captureThumbnail(maxWidth: Int): Bitmap?
     fun destroy()
+
+    /** 媒体控制：播放/暂停/定位（毫秒）。默认空实现，由各引擎覆写。 */
+    fun playMedia() {}
+    fun pauseMedia() {}
+    fun seekMedia(positionMs: Long) {}
 }
 
 interface GeckoEngineRuntime {

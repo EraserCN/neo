@@ -42,12 +42,12 @@
         <com.google.android.material.tabs.TabItem
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="@string/tab_bookmarks" />
+            android:text="@string/tab_history" />
 
         <com.google.android.material.tabs.TabItem
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="@string/tab_history" />
+            android:text="@string/tab_bookmarks" />
     </com.google.android.material.tabs.TabLayout>
 
     <LinearLayout

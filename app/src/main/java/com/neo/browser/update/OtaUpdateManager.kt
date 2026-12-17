@@ -41,6 +41,8 @@ object OtaUpdateManager {
     private const val PREFS_NAME = "neo_ota_prefs"
     private const val KEY_IGNORED_VERSION_CODE = "ignored_version_code"
     private const val KEY_SKIPPED_VERSION_CODE = "skipped_version_code"
+    private const val KEY_SKIPPED_VERSION_NAME = "skipped_version_name"
+    private const val KEY_DISMISSED_BANNER_VERSION = "dismissed_banner_version"
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
@@ -100,27 +102,62 @@ object OtaUpdateManager {
         return prefs.getLong(KEY_IGNORED_VERSION_CODE, -1L)
     }
 
-    private fun setSkippedVersionCode(context: Context, versionCode: Long) {
+    private fun getSkippedVersionName(context: Context): String {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_SKIPPED_VERSION_NAME, "").orEmpty()
+    }
+
+    private fun setSkippedVersionCode(context: Context, versionCode: Long, versionName: String) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putLong(KEY_SKIPPED_VERSION_CODE, versionCode)
             .putLong(KEY_IGNORED_VERSION_CODE, versionCode)
+            .putString(KEY_SKIPPED_VERSION_NAME, versionName)
             .apply()
     }
 
-    fun scheduleSilentStartupCheck(activity: AppCompatActivity) {
+    fun scheduleSilentStartupCheck(
+        activity: AppCompatActivity,
+        onPlanAvailable: ((UpdatePlan) -> Unit)? = null
+    ) {
         activity.lifecycleScope.launch {
             delay(1600L)
             if (activity.isFinishing || activity.isDestroyed) return@launch
             val result = withContext(Dispatchers.IO) { checkForUpdate(activity) }
             if (activity.isFinishing || activity.isDestroyed) return@launch
             if (result is CheckResult.Available) {
-                val skipped = getSkippedVersionCode(activity)
-                if (result.plan.versionCode > skipped) {
+                onPlanAvailable?.invoke(result.plan)
+                val skippedCode = getSkippedVersionCode(activity)
+                val skippedName = getSkippedVersionName(activity)
+                val shouldPrompt = result.plan.versionCode > skippedCode &&
+                    (skippedName.isBlank() || result.plan.versionName != skippedName)
+                if (shouldPrompt) {
                     showUpdateDialog(activity, result.plan, isAutoPrompt = true)
                 }
             }
         }
+    }
+
+    /** 主页顶部更新横幅：点击后弹出更新对话框 */
+    fun presentUpdatePlan(activity: AppCompatActivity, plan: UpdatePlan) {
+        showUpdateDialog(activity, plan, isAutoPrompt = false)
+    }
+
+    fun getDismissedBannerVersion(context: Context): String {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_DISMISSED_BANNER_VERSION, "").orEmpty()
+    }
+
+    fun setDismissedBannerVersion(context: Context, versionName: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_DISMISSED_BANNER_VERSION, versionName)
+            .apply()
+    }
+
+    fun isVersionSkipped(context: Context, versionName: String): Boolean {
+        if (versionName.isBlank()) return false
+        return getSkippedVersionName(context) == versionName
     }
 
     fun checkManually(
@@ -337,7 +374,10 @@ object OtaUpdateManager {
     ): Boolean {
         val cmp = compareSemver(remoteName, localName)
         if (cmp != 0) return cmp > 0
-        return remoteCode > localCode
+        // 版本号名称相同时不再提示更新：GitHub API 回退路径会用 semver 推算
+        // versionCode（如 1.0.9 -> 10009），与真实 versionCode（10）不一致，
+        // 旧逻辑会在同版本时误报“有新版本”并弹出全量下载。
+        return false
     }
 
     private fun compareSemver(a: String, b: String): Int {
@@ -390,7 +430,7 @@ object OtaUpdateManager {
             }
             .setNegativeButton("稍后再说", null)
             .setNeutralButton("跳过此版本") { _, _ ->
-                setSkippedVersionCode(activity, plan.versionCode)
+                setSkippedVersionCode(activity, plan.versionCode, plan.versionName)
                 Toast.makeText(
                     activity,
                     "已跳过 v${plan.versionName}，将在下一个版本发布时再提示",
@@ -558,6 +598,8 @@ object OtaUpdateManager {
                         }
                     }
                 }
+
+                setSkippedVersionCode(activity, plan.versionCode, plan.versionName)
 
                 withContext(Dispatchers.Main) {
                     progressDialog.dismiss()

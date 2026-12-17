@@ -48,6 +48,10 @@ interface TabCallbacks {
     fun onJsPrompt(message: String, defaultValue: String, onResult: (String?) -> Unit)
     fun onBlockedAdIncrement()
     fun onLongPressLinkOrImage(tabId: Int, url: String?, imageUrl: String?)
+    fun onThemeColorChanged(tabId: Int, color: Int)
+
+    /** 网页媒体播放状态变化（同步系统媒体会话）。默认空实现。 */
+    fun onTabMediaStateChanged(tabId: Int, playing: Boolean, title: String?, artist: String?, durationMs: Long) {}
 }
 
 class BrowserTab(
@@ -83,6 +87,22 @@ class BrowserTab(
     var canGoForward: Boolean = false
         private set
     var isDesktopUaOverride: Boolean? = null
+    var themeColor: Int = 0
+        private set
+
+    /**
+     * 是否为当前前台标签页。后台标签页加载完成时不得将自身 surfaceView
+     * 设为可见，否则会短暂遮盖前台标签页内容（跨标签页切换闪烁问题）。
+     */
+    var isActiveTab: Boolean = false
+        set(value) {
+            field = value
+            if (!value && !isHome && isSurfaceReadyForDisplay) {
+                surfaceView.visibility = View.GONE
+            } else if (value && !isHome && isSurfaceReadyForDisplay) {
+                surfaceView.visibility = View.VISIBLE
+            }
+        }
 
     private val engineCallbacks = object : EngineTabCallbacks {
         override fun onTitleChanged(title: String) {
@@ -115,6 +135,8 @@ class BrowserTab(
         override fun onPageStarted(url: String) {
             isHome = false
             currentUrl = url
+            themeColor = 0
+            callbacks.onThemeColorChanged(id, 0)
             callbacks.onTabPageStarted(id, url)
         }
 
@@ -123,7 +145,7 @@ class BrowserTab(
                 surfaceView.postDelayed({
                     if (!isHome) {
                         isSurfaceReadyForDisplay = true
-                        surfaceView.visibility = View.VISIBLE
+                        if (isActiveTab) surfaceView.visibility = View.VISIBLE
                         callbacks.onTabPageCommitVisible(id, url)
                     }
                 }, 120L)
@@ -133,7 +155,7 @@ class BrowserTab(
         override fun onPageFinished(url: String) {
             isHome = false
             isSurfaceReadyForDisplay = true
-            surfaceView.visibility = View.VISIBLE
+            if (isActiveTab) surfaceView.visibility = View.VISIBLE
             currentUrl = url
             surfaceView.postDelayed({ refreshThumbnail() }, 200L)
             callbacks.onTabPageFinished(id, url)
@@ -198,9 +220,18 @@ class BrowserTab(
             callbacks.onLongPressLinkOrImage(id, url, imageUrl)
         }
 
+        override fun onThemeColorChanged(color: Int) {
+            this@BrowserTab.themeColor = color
+            callbacks.onThemeColorChanged(id, color)
+        }
+
         override fun onHistoryStateChanged(canGoBack: Boolean, canGoForward: Boolean) {
             this@BrowserTab.canGoBack = canGoBack
             this@BrowserTab.canGoForward = canGoForward
+        }
+
+        override fun onMediaSessionEvent(playing: Boolean, title: String?, artist: String?, durationMs: Long) {
+            callbacks.onTabMediaStateChanged(id, playing, title, artist, durationMs)
         }
     }
 

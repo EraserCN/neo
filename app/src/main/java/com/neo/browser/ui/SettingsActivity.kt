@@ -87,6 +87,7 @@ class SettingsActivity : AppCompatActivity() {
                 binding.tvUserAgentValue.text = UserAgentPreset.fromId(s.userAgentPresetId).label(isEn)
                 binding.swAdBlock.isChecked = s.adBlockEnabled
                 binding.swEdgeSwipe.isChecked = s.edgeSwipeNavigation
+                binding.swTopBarMode.isChecked = s.topBarModeEnabled
                 binding.swAdaptiveDark.isChecked = s.adaptiveDarkModeEnabled
                 binding.swDarkWeb.isChecked = s.forceDarkWeb
                 binding.tvDarkWhitelistCount.text = getString(R.string.whitelist_count_fmt, s.darkModeWhitelist.size)
@@ -104,6 +105,16 @@ class SettingsActivity : AppCompatActivity() {
                 binding.tvGlassOpacityValue.text = "${s.bottomBarGlassOpacity}%"
                 ThemeAccentHelper.styleSlider(
                     binding.sliderGlassOpacity,
+                    s.matrixThemeEnabled,
+                    ThemeAccentHelper.resolveAccentColor(this@SettingsActivity, app)
+                )
+                val scaleTarget = s.dockButtonScalePercent.toFloat()
+                if (kotlin.math.abs(binding.sliderButtonScale.value - scaleTarget) > 0.5f) {
+                    binding.sliderButtonScale.value = scaleTarget
+                }
+                binding.tvButtonScaleValue.text = "${s.dockButtonScalePercent}%"
+                ThemeAccentHelper.styleSlider(
+                    binding.sliderButtonScale,
                     s.matrixThemeEnabled,
                     ThemeAccentHelper.resolveAccentColor(this@SettingsActivity, app)
                 )
@@ -158,6 +169,9 @@ class SettingsActivity : AppCompatActivity() {
         binding.swEdgeSwipe.setOnCheckedChangeListener { _, checked ->
             repo.updateSettings { it.copy(edgeSwipeNavigation = checked) }
         }
+        binding.swTopBarMode.setOnCheckedChangeListener { _, checked ->
+            repo.updateSettings { it.copy(topBarModeEnabled = checked) }
+        }
         binding.swAdaptiveDark.setOnCheckedChangeListener { _, checked ->
             if (repo.settings.value.adaptiveDarkModeEnabled != checked) {
                 repo.updateSettings { it.copy(adaptiveDarkModeEnabled = checked) }
@@ -206,6 +220,13 @@ class SettingsActivity : AppCompatActivity() {
             binding.tvGlassOpacityValue.text = "$pct%"
             if (repo.settings.value.bottomBarGlassOpacity != pct) {
                 repo.updateSettings { it.copy(bottomBarGlassOpacity = pct) }
+            }
+        }
+        binding.sliderButtonScale.addOnChangeListener { _, value, _ ->
+            val pct = value.toInt()
+            binding.tvButtonScaleValue.text = "$pct%"
+            if (repo.settings.value.dockButtonScalePercent != pct) {
+                repo.updateSettings { it.copy(dockButtonScalePercent = pct) }
             }
         }
         binding.swMatrixTheme.setOnCheckedChangeListener { _, checked ->

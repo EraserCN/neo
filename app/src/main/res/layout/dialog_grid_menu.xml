@@ -75,6 +75,16 @@
                 android:checkable="true"
                 android:text="@string/chip_no_image"
                 app:chipIcon="@drawable/ic_image_off" />
+
+            <com.google.android.material.chip.Chip
+                android:id="@+id/chipToggleAi"
+                style="@style/Widget.Material3.Chip.Filter"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:checkable="true"
+                android:text="@string/ai_smart"
+                app:chipIcon="@drawable/ic_chatgpt" />
         </LinearLayout>
     </HorizontalScrollView>
 

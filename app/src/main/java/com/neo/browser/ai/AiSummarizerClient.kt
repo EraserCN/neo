@@ -149,7 +149,6 @@ object AiSummarizerClient {
         onComplete: () -> Unit,
         onError: (String) -> Unit
     ) {
-        val model = DEFAULT_MODEL
         val prompt = buildString {
             if (isEnglish) {
                 append("Please summarize the core content of the following webpage in clear, concise English (start with a one-sentence overview, followed by 3-5 bullet points of key takeaways):\n\n")
@@ -164,6 +163,37 @@ object AiSummarizerClient {
             }
             append(pageText.take(10000))
         }
+        streamChat(prompt, session, isEnglish, onChunk, onComplete, onError)
+    }
+
+    /**
+     * 通用“问 AI”：直接回答用户问题，不依赖网页正文。
+     */
+    fun askAi(
+        question: String,
+        session: CancellableSession,
+        isEnglish: Boolean = false,
+        onChunk: (String) -> Unit,
+        onComplete: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val prompt = if (isEnglish) {
+            "Please answer the following question clearly and concisely:\n\n${question.take(4000)}"
+        } else {
+            "请简洁清晰地回答以下问题：\n\n${question.take(4000)}"
+        }
+        streamChat(prompt, session, isEnglish, onChunk, onComplete, onError)
+    }
+
+    private fun streamChat(
+        prompt: String,
+        session: CancellableSession,
+        isEnglish: Boolean,
+        onChunk: (String) -> Unit,
+        onComplete: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val model = DEFAULT_MODEL
 
         val sessionId = UUID.randomUUID().toString()
         val messageId = UUID.randomUUID().toString()

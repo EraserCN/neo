@@ -45,6 +45,52 @@
                 android:paddingHorizontal="18dp"
                 android:paddingTop="18dp">
 
+                <!-- Update Announcement Banner (Top Banner) -->
+                <LinearLayout
+                    android:id="@+id/homeUpdateBanner"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
+                    android:background="@drawable/bg_card"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="14dp"
+                    android:paddingVertical="10dp"
+                    android:visibility="gone">
+
+                    <ImageView
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
+                        android:contentDescription="@string/banner_update_desc"
+                        android:src="@drawable/ic_download"
+                        app:tint="?attr/neoAccent" />
+
+                    <TextView
+                        android:id="@+id/tvUpdateBannerText"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:textColor="@color/neo_on_surface"
+                        android:textSize="12.5sp" />
+
+                    <ImageView
+                        android:id="@+id/btnDismissUpdateBanner"
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:clickable="true"
+                        android:contentDescription="@string/banner_dismiss"
+                        android:focusable="true"
+                        android:padding="4dp"
+                        android:src="@drawable/ic_close"
+                        app:tint="@color/neo_on_surface_muted" />
+                </LinearLayout>
+
                 <!-- Top Incognito Indicator -->
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -96,6 +142,63 @@
                         android:clickable="true"
                         android:contentDescription="内核标志"
                         android:focusable="true" />
+
+                    <!-- Home Weather + Ask AI Widget Row -->
+                    <LinearLayout
+                        android:id="@+id/homeInfoRow"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:gravity="center"
+                        android:orientation="horizontal"
+                        android:visibility="gone">
+
+                        <LinearLayout
+                            android:id="@+id/homeWeatherWidget"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:background="@drawable/bg_pill"
+                            android:backgroundTint="@color/neo_surface_variant"
+                            android:gravity="center"
+                            android:paddingHorizontal="14dp">
+
+                            <TextView
+                                android:id="@+id/tvHomeWeatherText"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text=""
+                                android:textColor="@color/neo_on_surface"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:id="@+id/btnAskAiHome"
+                            android:layout_width="wrap_content"
+                            android:layout_height="32dp"
+                            android:layout_marginStart="8dp"
+                            android:background="@drawable/bg_pill"
+                            android:backgroundTint="@color/neo_primary"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:paddingHorizontal="14dp">
+
+                            <ImageView
+                                android:layout_width="14dp"
+                                android:layout_height="14dp"
+                                android:contentDescription="@string/ask_ai_home"
+                                android:src="@drawable/ic_chatgpt"
+                                app:tint="#FFFFFF" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginStart="6dp"
+                                android:text="@string/ask_ai_home"
+                                android:textColor="#FFFFFF"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+                    </LinearLayout>
                 </LinearLayout>
 
                 <!-- Spacer 1: neo -> 留白 -> 搜索栏 -->
@@ -626,7 +729,7 @@
                     android:id="@+id/viewAddressProgress"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
-                    android:background="#26EB0028"
+                    android:background="@drawable/bg_address_progress"
                     android:pivotX="0"
                     android:scaleX="0"
                     android:visibility="gone" />
@@ -1033,6 +1136,45 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
+
+    <!-- Download Island Pill (Live-Activity style progress, tap to open Download Manager) -->
+    <LinearLayout
+        android:id="@+id/downloadIsland"
+        android:layout_width="wrap_content"
+        android:layout_height="38dp"
+        android:layout_marginTop="44dp"
+        android:background="@drawable/bg_pill"
+        android:backgroundTint="@color/neo_surface_variant"
+        android:clickable="true"
+        android:elevation="14dp"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="14dp"
+        android:visibility="gone"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintWidth_max="300dp">
+
+        <ProgressBar
+            android:id="@+id/pgDownloadIsland"
+            style="?android:attr/progressBarStyleSmall"
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:indeterminate="false"
+            android:max="100" />
+
+        <TextView
+            android:id="@+id/tvDownloadIslandText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:ellipsize="middle"
+            android:maxWidth="230dp"
+            android:singleLine="true"
+            android:textColor="@color/neo_on_surface"
+            android:textSize="12sp" />
+    </LinearLayout>
 
     <!-- Small Bottom Movie Quote Toast (Normal Mode Pill Tap) -->
     <TextView

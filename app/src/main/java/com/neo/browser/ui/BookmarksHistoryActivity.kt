@@ -31,7 +31,7 @@ import kotlinx.coroutines.launch
 class BookmarksHistoryActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityBookmarksHistoryBinding
-    private var currentTab = 0 // 0 = bookmarks, 1 = history
+    private var currentTab = 0 // 0 = history, 1 = bookmarks
     private var query = ""
     private var selectedPeriod = HistoryPeriodFilter.ALL
     private var matrixEnabled = false
@@ -113,10 +113,10 @@ class BookmarksHistoryActivity : AppCompatActivity() {
             }
         }
         lifecycleScope.launch {
-            repo.bookmarks.collectLatest { if (currentTab == 0) refreshList() }
+            repo.bookmarks.collectLatest { if (currentTab == 1) refreshList() }
         }
         lifecycleScope.launch {
-            repo.history.collectLatest { if (currentTab == 1) refreshList() }
+            repo.history.collectLatest { if (currentTab == 0) refreshList() }
         }
     }
 
@@ -168,7 +168,7 @@ class BookmarksHistoryActivity : AppCompatActivity() {
     }
 
     private fun updateTabControls() {
-        val isHistory = (currentTab == 1)
+        val isHistory = (currentTab == 0)
         binding.btnClearHistory.visibility = if (isHistory) View.VISIBLE else View.GONE
         binding.scrollHistoryPeriods.visibility = if (isHistory) View.VISIBLE else View.GONE
         binding.etFilter.hint = if (isHistory) "搜索历史关键词、标题或网址..." else "搜索书签标题或网址..."
@@ -176,7 +176,7 @@ class BookmarksHistoryActivity : AppCompatActivity() {
 
     private fun refreshList() {
         val repo = (application as NeoApp).browserRepository
-        val rows: List<ListRow> = if (currentTab == 0) {
+        val rows: List<ListRow> = if (currentTab == 1) {
             repo.bookmarks.value
                 .filter { HistoryGroupingHelper.matchesKeywords(it.title, it.url, query) }
                 .map { ListRow.BookmarkRow(it.id, it.title, it.url) }
@@ -210,7 +210,7 @@ class BookmarksHistoryActivity : AppCompatActivity() {
         binding.tvEmpty.text = when {
             rows.isNotEmpty() -> ""
             query.isNotEmpty() -> "未找到包含「$query」的记录"
-            currentTab == 1 && selectedPeriod != HistoryPeriodFilter.ALL -> "${selectedPeriod.label}暂无历史记录"
+            currentTab == 0 && selectedPeriod != HistoryPeriodFilter.ALL -> "${selectedPeriod.label}暂无历史记录"
             else -> "暂无记录"
         }
     }

@@ -2,18 +2,21 @@ package com.neo.browser.gecko
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.net.Uri
 import android.view.View
 import com.neo.browser.engine.EngineHistoryItem
 import com.neo.browser.engine.EngineSettings
 import com.neo.browser.engine.EngineTabCallbacks
 import com.neo.browser.engine.EngineTabSurface
 import com.neo.browser.engine.EngineType
+import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
+import org.mozilla.geckoview.MediaSession
 import org.mozilla.geckoview.WebResponse
 
 class GeckoTabSurface(
@@ -47,6 +50,17 @@ class GeckoTabSurface(
     private var scrollListener: ((Int, Int) -> Unit)? = null
     private var lastScrollY: Int = 0
     private var currentSettings: EngineSettings? = null
+    private var gvMediaSession: MediaSession? = null
+    private var gvMediaPlaying: Boolean = false
+    private var gvMediaTitle: String? = null
+    private var gvMediaArtist: String? = null
+    private var gvMediaDurationMs: Long = 0
+    private var lastProgressSent: Int = -1
+
+    companion object {
+        /** 进程级：每个站点只从 WebView 迁移一次 Cookie 到 Gecko。 */
+        private val cookieMigratedOrigins = mutableSetOf<String>()
+    }
 
     init {
         session.navigationDelegate = object : GeckoSession.NavigationDelegate {
@@ -108,12 +122,17 @@ class GeckoTabSurface(
             override fun onPageStop(session: GeckoSession, success: Boolean) {
                 val url = currentUrl
                 if (success && !url.isNullOrBlank() && url != "about:blank") {
+                    migrateCookiesFromWebView(url)
                     callbacks.onPageFinished(url)
                 }
             }
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
-                callbacks.onProgressChanged(progress)
+                // 节流：进度变化超过 2% 或到达终点才转发到主线程，减少主线程噪声
+                if (progress - lastProgressSent >= 2 || progress >= 100 || progress == 0) {
+                    lastProgressSent = progress
+                    callbacks.onProgressChanged(progress)
+                }
                 val url = currentUrl
                 if (progress >= 25 && !url.isNullOrBlank() && url != "about:blank") {
                     callbacks.onPageCommitVisible(url)
@@ -260,8 +279,92 @@ class GeckoTabSurface(
             }
         }
 
+        // 注：GeckoView 140 公开 API 无 themeDelegate/ThemeElement（meta theme-color 提取），
+        // Gecko 标签页状态栏使用默认表面色；WebView 标签页在 WebViewTabSurface 中提取 theme-color。
+
+        // 媒体播放器同步：网页媒体播放状态推送到应用层，进而同步系统媒体会话
+        session.setMediaSessionDelegate(object : MediaSession.Delegate {
+            override fun onActivated(session: GeckoSession, mediaSession: MediaSession) {
+                gvMediaSession = mediaSession
+            }
+
+            override fun onDeactivated(session: GeckoSession, mediaSession: MediaSession) {
+                gvMediaSession = null
+                if (gvMediaPlaying) {
+                    gvMediaPlaying = false
+                    callbacks.onMediaSessionEvent(false, gvMediaTitle, gvMediaArtist, gvMediaDurationMs)
+                }
+            }
+
+            override fun onMetadata(session: GeckoSession, mediaSession: MediaSession, metadata: MediaSession.Metadata) {
+                gvMediaTitle = metadata.title
+                gvMediaArtist = metadata.artist
+                pushMediaState()
+            }
+
+            override fun onPlay(session: GeckoSession, mediaSession: MediaSession) {
+                gvMediaPlaying = true
+                pushMediaState()
+            }
+
+            override fun onPause(session: GeckoSession, mediaSession: MediaSession) {
+                gvMediaPlaying = false
+                pushMediaState()
+            }
+
+            override fun onStop(session: GeckoSession, mediaSession: MediaSession) {
+                gvMediaPlaying = false
+                gvMediaSession = null
+                pushMediaState()
+            }
+
+            override fun onPositionState(session: GeckoSession, mediaSession: MediaSession, positionState: MediaSession.PositionState) {
+                // 仅缓存时长供系统媒体元数据使用；播放位置由系统自行插值，不逐秒回调
+                if (positionState.duration > 0) {
+                    gvMediaDurationMs = (positionState.duration * 1000).toLong()
+                }
+            }
+        })
+
         session.open(runtime)
         geckoView.setSession(session)
+    }
+
+    private fun pushMediaState() {
+        callbacks.onMediaSessionEvent(gvMediaPlaying, gvMediaTitle, gvMediaArtist, gvMediaDurationMs)
+    }
+
+    /**
+     * 双引擎 Cookie 同步（尽力而为）：页面加载完成后，将 WebView CookieManager
+     * 中该站点的 Cookie 注入到 Gecko 会话。仅能迁移非 HttpOnly Cookie
+     * （JS 无法设置 HttpOnly），且每个站点每进程仅迁移一次。
+     */
+    private fun migrateCookiesFromWebView(url: String) {
+        try {
+            val uri = Uri.parse(url)
+            val scheme = uri.scheme ?: return
+            if (scheme != "http" && scheme != "https") return
+            val authority = uri.authority ?: return
+            if (!cookieMigratedOrigins.add(authority)) return
+            val cookieStr = android.webkit.CookieManager.getInstance().getCookie(url)
+            if (cookieStr.isNullOrBlank()) return
+            val js = StringBuilder("javascript:")
+            var count = 0
+            for (pair in cookieStr.split(";")) {
+                if (count >= 40) break
+                val name = pair.substringBefore("=").trim()
+                val value = pair.substringAfter("=", "").trim()
+                if (name.isEmpty()) continue
+                count++
+                js.append("try{document.cookie=")
+                    .append(JSONObject.quote("$name=$value; path=/; max-age=2592000"))
+                    .append(";}catch(e){}")
+            }
+            if (count > 0) {
+                session.loadUri(js.toString())
+            }
+        } catch (_: Exception) {
+        }
     }
 
     override fun loadUrl(url: String) {
@@ -367,6 +470,18 @@ class GeckoTabSurface(
     }
 
     override fun captureThumbnail(maxWidth: Int): Bitmap? = null
+
+    override fun playMedia() {
+        gvMediaSession?.play()
+    }
+
+    override fun pauseMedia() {
+        gvMediaSession?.pause()
+    }
+
+    override fun seekMedia(positionMs: Long) {
+        gvMediaSession?.seekTo(positionMs / 1000.0, false)
+    }
 
     override fun destroy() {
         try {

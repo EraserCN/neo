@@ -51,6 +51,16 @@ class LiquidGlassDrawable(
         return (baseAlpha * t).roundToInt().coerceIn(0, 255)
     }
 
+    /**
+     * 底栏填充不透明度：在用户设定的透明度基础上叠加 55% 下限，
+     * 避免低透明度设置下网页内容透出导致底栏图标/文字难以辨认（底栏可读性）。
+     * 滑杆仍可控制顶部高光与边框强度以及 55%~100% 区间的填充浓度。
+     */
+    private fun fillAlpha(baseAlpha: Int): Int {
+        val t = (opacityPercent.coerceIn(0, 100) / 100f).coerceAtLeast(0.55f)
+        return (baseAlpha * t).roundToInt().coerceIn(0, 255)
+    }
+
     override fun onBoundsChange(bounds: Rect) {
         super.onBoundsChange(bounds)
         val w = bounds.width().toFloat()
@@ -79,9 +89,9 @@ class LiquidGlassDrawable(
         val (fillColors, sheenColors, rimColors) = when {
             isMatrixTheme && isInnerPill -> Triple(
                 intArrayOf(
-                    Color.argb(scaleAlpha(235), 12, 46, 26),
-                    Color.argb(scaleAlpha(212), 7, 30, 17),
-                    Color.argb(scaleAlpha(230), 10, 40, 22)
+                    Color.argb(fillAlpha(235), 12, 46, 26),
+                    Color.argb(fillAlpha(212), 7, 30, 17),
+                    Color.argb(fillAlpha(230), 10, 40, 22)
                 ),
                 intArrayOf(
                     Color.argb(scaleAlpha(55), 0, 255, 102),
@@ -95,9 +105,9 @@ class LiquidGlassDrawable(
             )
             isMatrixTheme -> Triple(
                 intArrayOf(
-                    Color.argb(scaleAlpha(255), 7, 30, 17),
-                    Color.argb(scaleAlpha(242), 4, 20, 11),
-                    Color.argb(scaleAlpha(255), 6, 26, 15)
+                    Color.argb(fillAlpha(255), 7, 30, 17),
+                    Color.argb(fillAlpha(242), 4, 20, 11),
+                    Color.argb(fillAlpha(255), 6, 26, 15)
                 ),
                 intArrayOf(
                     Color.argb(scaleAlpha(64), 0, 255, 102),
@@ -111,9 +121,9 @@ class LiquidGlassDrawable(
             )
             dark && isInnerPill -> Triple(
                 intArrayOf(
-                    Color.argb(scaleAlpha(235), 42, 48, 58),
-                    Color.argb(scaleAlpha(212), 33, 38, 47),
-                    Color.argb(scaleAlpha(232), 40, 45, 55)
+                    Color.argb(fillAlpha(235), 42, 48, 58),
+                    Color.argb(fillAlpha(212), 33, 38, 47),
+                    Color.argb(fillAlpha(232), 40, 45, 55)
                 ),
                 intArrayOf(
                     Color.argb(scaleAlpha(45), 255, 255, 255),
@@ -127,9 +137,9 @@ class LiquidGlassDrawable(
             )
             dark -> Triple(
                 intArrayOf(
-                    Color.argb(scaleAlpha(255), 30, 34, 42),
-                    Color.argb(scaleAlpha(245), 23, 27, 34),
-                    Color.argb(scaleAlpha(255), 28, 32, 40)
+                    Color.argb(fillAlpha(255), 30, 34, 42),
+                    Color.argb(fillAlpha(245), 23, 27, 34),
+                    Color.argb(fillAlpha(255), 28, 32, 40)
                 ),
                 intArrayOf(
                     Color.argb(scaleAlpha(52), 255, 255, 255),
@@ -143,9 +153,9 @@ class LiquidGlassDrawable(
             )
             isInnerPill -> Triple(
                 intArrayOf(
-                    Color.argb(scaleAlpha(220), 234, 239, 247),
-                    Color.argb(scaleAlpha(196), 224, 230, 241),
-                    Color.argb(scaleAlpha(218), 244, 247, 252)
+                    Color.argb(fillAlpha(220), 234, 239, 247),
+                    Color.argb(fillAlpha(196), 224, 230, 241),
+                    Color.argb(fillAlpha(218), 244, 247, 252)
                 ),
                 intArrayOf(
                     Color.argb(scaleAlpha(108), 255, 255, 255),
@@ -159,9 +169,9 @@ class LiquidGlassDrawable(
             )
             else -> Triple(
                 intArrayOf(
-                    Color.argb(scaleAlpha(255), 252, 253, 255),
-                    Color.argb(scaleAlpha(242), 238, 242, 249),
-                    Color.argb(scaleAlpha(255), 248, 250, 255)
+                    Color.argb(fillAlpha(255), 252, 253, 255),
+                    Color.argb(fillAlpha(242), 238, 242, 249),
+                    Color.argb(fillAlpha(255), 248, 250, 255)
                 ),
                 intArrayOf(
                     Color.argb(scaleAlpha(142), 255, 255, 255),
@@ -234,4 +244,8 @@ class LiquidGlassDrawable(
 
     @Deprecated("Deprecated in Java")
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+
+    override fun getOutline(outline: android.graphics.Outline) {
+        outline.setRoundRect(bounds, cornerPx)
+    }
 }

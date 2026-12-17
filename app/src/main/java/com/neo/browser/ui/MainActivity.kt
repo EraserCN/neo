@@ -11,10 +11,15 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.text.Editable
 import android.text.TextWatcher
@@ -43,6 +48,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.Lifecycle
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -57,11 +63,14 @@ import com.neo.browser.ai.AiSummarizerClient
 import com.neo.browser.browser.BrowserTab
 import com.neo.browser.browser.DarkReaderEngine
 import com.neo.browser.browser.TabCallbacks
+import com.neo.browser.browser.WebViewTabSurface
+import com.neo.browser.engine.EngineType
 import com.neo.browser.data.BrowserSettings
 import com.neo.browser.data.LocaleHelper
 import com.neo.browser.data.SearchEngine
 import com.neo.browser.data.SpeedDialItem
 import com.neo.browser.data.UserAgentPreset
+import com.neo.browser.data.WeatherClient
 import java.io.File
 import com.neo.browser.databinding.ActivityMainBinding
 import com.neo.browser.databinding.DialogGridMenuBinding
@@ -84,6 +93,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
@@ -109,8 +119,21 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     private var aiPromptHideJob: kotlinx.coroutines.Job? = null
     private var lastAiPromptCheckedKey: String? = null
     private var isAiStreaming = false
+    private var lastAiQuestion: String? = null
+    private var weatherLoadJob: kotlinx.coroutines.Job? = null
+    private var weatherFetchedOnce = false
+    private var weatherLastFailAt = 0L
+    private var previouslyCompletedDownloadIds: Set<String> = emptySet()
+    private var downloadObserverReady = false
+    private var pendingUpdatePlan: OtaUpdateManager.UpdatePlan? = null
     private var isBottomBarHidden = false
+    private var isTopBarMode = false
     private lateinit var backCallback: OnBackPressedCallback
+
+    companion object {
+        // 暂时屏蔽主页天气与问 AI 功能，改回 true 即可恢复
+        private const val HOME_WEATHER_ASK_AI_ENABLED = false
+    }
 
     private val speedDialAdapter = SpeedDialAdapter()
     private val suggestionAdapter = SuggestionAdapter()
@@ -159,6 +182,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         setupFindInPage()
         setupAmoBanner()
         setupAiSummaryOverlay()
+        setupHomeWeatherAndAskAi()
         setupBackHandler()
         observeRepositories()
 
@@ -174,7 +198,10 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         if (tabs.isEmpty()) {
             openNewTab(BrowserTab.HOME_URL, incognito = false, switchTo = true)
         }
-        OtaUpdateManager.scheduleSilentStartupCheck(this)
+        OtaUpdateManager.scheduleSilentStartupCheck(this) { plan ->
+            pendingUpdatePlan = plan
+            syncUiToActiveTab()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -215,12 +242,21 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val imeAndBars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
             binding.contentArea.setPadding(bars.left, bars.top, bars.right, 0)
-            binding.bottomBar.setPadding(
-                bars.left + horizPad,
-                0,
-                bars.right + horizPad,
-                imeAndBars.bottom + bottomPadExtra
-            )
+            if (isTopBarMode) {
+                binding.bottomBar.setPadding(
+                    bars.left + horizPad,
+                    bars.top + (4 * resources.displayMetrics.density).toInt(),
+                    bars.right + horizPad,
+                    bottomPadExtra
+                )
+            } else {
+                binding.bottomBar.setPadding(
+                    bars.left + horizPad,
+                    0,
+                    bars.right + horizPad,
+                    imeAndBars.bottom + bottomPadExtra
+                )
+            }
             binding.aiSummaryOverlay.setPadding(
                 bars.left,
                 bars.top + topPad8,
@@ -228,6 +264,17 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 bars.bottom
             )
             binding.searchOverlay.setPadding(imeAndBars.left, imeAndBars.top, imeAndBars.right, imeAndBars.bottom)
+            val islandLp = binding.downloadIsland.layoutParams as androidx.constraintlayout.widget.ConstraintLayout.LayoutParams
+            val islandGap = (6 * resources.displayMetrics.density).toInt()
+            val topMargin = if (isTopBarMode) {
+                binding.bottomBar.height + islandGap
+            } else {
+                bars.top + islandGap
+            }
+            if (islandLp.topMargin != topMargin) {
+                islandLp.topMargin = topMargin
+                binding.downloadIsland.layoutParams = islandLp
+            }
             insets
         }
     }
@@ -321,10 +368,19 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         // Layout order: neo -> 留白(homeTopSpacer) -> 搜索栏 -> 书签栏 -> 留白(homeFoldSpacer) -> 其他设置
         // Ensure 其他设置 starts strictly below startPageOverlay.height so it never overlaps bottomBar
         binding.startPageOverlay.viewTreeObserver.addOnGlobalLayoutListener {
+            // 顶栏模式下把主页内容整体下移，避免被悬浮顶栏遮挡
+            val fallbackBarH = (76 * resources.displayMetrics.density).toInt()
+            val desiredTopPad = if (isTopBarMode) {
+                (binding.bottomBar.height.takeIf { it > 0 } ?: fallbackBarH) +
+                    (8 * resources.displayMetrics.density).toInt()
+            } else 0
+            if (binding.startPageOverlay.paddingTop != desiredTopPad) {
+                binding.startPageOverlay.setPadding(0, desiredTopPad, 0, 0)
+                return@addOnGlobalLayoutListener
+            }
             val fullH = binding.startPageOverlay.height
-            val bottomBarH = binding.bottomBar.height.takeIf { it > 0 }
-                ?: (76 * resources.displayMetrics.density).toInt()
-            val usableTopH = fullH - bottomBarH
+            val bottomBarH = binding.bottomBar.height.takeIf { it > 0 } ?: fallbackBarH
+            val usableTopH = if (isTopBarMode) fullH else fullH - bottomBarH
             val speedDialH = binding.cardSpeedDial.height
             val searchH = binding.startSearchBox.height
             val heroBottom = binding.homeTopSpacer.top
@@ -495,9 +551,9 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         binding.etSearchInput.textSize = sp
     }
 
-    private fun openSearchOverlay() {
+    private fun openSearchOverlay(prefill: String? = null) {
         val tab = currentTab()
-        val initial = if (tab != null && !tab.isHome) tab.currentUrl else ""
+        val initial = prefill ?: if (tab != null && !tab.isHome) tab.currentUrl else ""
         binding.etSearchInput.setText(initial)
         applySmartAddressTextSize(initial)
         binding.etSearchInput.selectAll()
@@ -661,9 +717,14 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     private fun looksLikeUrl(input: String): Boolean {
         if (input.contains(' ')) return false
-        return Regex("^[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}(/.*)?$").matches(input) ||
-            input.startsWith("localhost:") ||
-            Regex("^\\d+\\.\\d+\\.\\d+\\.\\d+(:\\d+)?(/.*)?$").matches(input)
+        val trimmed = input.trim()
+        if (trimmed.isEmpty()) return false
+        // localhost（含端口/路径）
+        if (Regex("^localhost(:\\d+)?(/.*)?$", RegexOption.IGNORE_CASE).matches(trimmed)) return true
+        // 域名（含端口/路径/查询），要求存在 TLD
+        if (Regex("^[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}(:\\d+)?(/.*)?$").matches(trimmed)) return true
+        // IPv4（含端口）
+        return Regex("^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}(:\\d+)?(/.*)?$").matches(trimmed)
     }
 
     private fun engineIconRes(engine: SearchEngine): Int = when (engine) {
@@ -747,13 +808,157 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             if (isAiStreaming) {
                 interruptAiSummary()
             } else {
-                currentTab()?.takeIf { !it.isHome }?.let { startAiPageSummary(it) }
+                val question = lastAiQuestion
+                when {
+                    question != null -> startAiAsk(question)
+                    else -> currentTab()?.takeIf { !it.isHome }?.let { startAiPageSummary(it) }
+                }
             }
+        }
+    }
+
+    private fun setupHomeWeatherAndAskAi() {
+        binding.btnAskAiHome.setOnClickListener { showAskAiDialog() }
+        binding.homeWeatherWidget.setOnClickListener { openSearchOverlay(prefill = "") }
+        binding.homeUpdateBanner.setOnClickListener {
+            val plan = pendingUpdatePlan ?: return@setOnClickListener
+            OtaUpdateManager.presentUpdatePlan(this, plan)
+        }
+        binding.btnDismissUpdateBanner.setOnClickListener {
+            val plan = pendingUpdatePlan ?: return@setOnClickListener
+            OtaUpdateManager.setDismissedBannerVersion(this, plan.versionName)
+            binding.homeUpdateBanner.visibility = View.GONE
+        }
+        if (HOME_WEATHER_ASK_AI_ENABLED) {
+            refreshHomeWeather()
+        } else {
+            binding.homeInfoRow.visibility = View.GONE
+        }
+    }
+
+    private fun refreshHomeWeather(force: Boolean = false) {
+        if (weatherLoadJob?.isActive == true) return
+        if (weatherFetchedOnce && !force) return
+        if (!force && System.currentTimeMillis() - weatherLastFailAt < 60_000L) return
+        weatherLoadJob = lifecycleScope.launch {
+            val info = withContext(Dispatchers.IO) { WeatherClient.fetchWeather(this@MainActivity) }
+            if (info == null) {
+                weatherLastFailAt = System.currentTimeMillis()
+                binding.homeWeatherWidget.visibility = View.GONE
+                return@launch
+            }
+            weatherFetchedOnce = true
+            val english = LocaleHelper.isEnglish(this@MainActivity)
+            val desc = if (english) {
+                WeatherClient.describeEn(info.weatherCode)
+            } else {
+                WeatherClient.describeZh(info.weatherCode)
+            }
+            val temp = info.temperatureC.toInt()
+            val cityPart = info.city.takeIf { it.isNotBlank() && it != "—" }?.let { " · $it" }.orEmpty()
+            binding.tvHomeWeatherText.text =
+                "${WeatherClient.iconFor(info.weatherCode)} $temp°C · $desc$cityPart"
+            binding.homeWeatherWidget.visibility = View.VISIBLE
+        }
+    }
+
+    private fun showAskAiDialog() {
+        val input = EditText(this).apply {
+            hint = getString(R.string.ai_question_hint)
+            setSingleLine(false)
+            maxLines = 3
+            val pad = (16 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, pad / 2)
+        }
+        val container = FrameLayout(this).apply {
+            val pad = (20 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad / 2, pad, 0)
+            addView(input)
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.ai_ask_title)
+            .setView(container)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.ai_ask_send) { _, _ ->
+                val question = input.text?.toString()?.trim().orEmpty()
+                if (question.isNotEmpty()) startAiAsk(question)
+            }
+            .show()
+        input.postDelayed({
+            if (input.windowToken != null) {
+                val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+                imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+            }
+        }, 250)
+    }
+
+    private fun startAiAsk(question: String) {
+        interruptAiSummary()
+        lastAiQuestion = question
+        val model = AiSummarizerClient.DEFAULT_MODEL
+
+        val rootH = binding.rootContainer.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        binding.svAiOutput.layoutParams = binding.svAiOutput.layoutParams.apply {
+            height = (rootH * 0.22f).toInt()
+        }
+        binding.aiSummaryOverlay.visibility = View.VISIBLE
+        binding.btnAiModelChip.text = model
+        binding.tvAiOutput.text = ""
+        binding.btnAiCopy.visibility = View.GONE
+        binding.btnAiStopOrRetry.text = getString(R.string.stop_summary)
+        binding.tvAiStatus.text = getString(R.string.ai_answering_fmt, model)
+        binding.aiGlowView.setStreaming(true)
+        isAiStreaming = true
+        updateBackCallbackState()
+
+        val session = AiSummarizerClient.CancellableSession()
+        aiSummarySession = session
+        aiSummaryJob = lifecycleScope.launch(Dispatchers.IO) {
+            val sb = StringBuilder()
+            AiSummarizerClient.askAi(
+                question = question,
+                session = session,
+                isEnglish = LocaleHelper.isEnglish(this@MainActivity),
+                onChunk = { chunk ->
+                    sb.append(chunk)
+                    val snapshot = sb.toString()
+                    runOnUiThread {
+                        if (!session.isCancelled) {
+                            binding.tvAiOutput.text = snapshot
+                            binding.svAiOutput.post {
+                                adjustAiScrollHeight()
+                                binding.svAiOutput.fullScroll(View.FOCUS_DOWN)
+                            }
+                        }
+                    }
+                },
+                onComplete = {
+                    runOnUiThread {
+                        isAiStreaming = false
+                        binding.aiGlowView.setStreaming(false)
+                        binding.tvAiStatus.text = getString(R.string.ai_answer_done_fmt, model)
+                        binding.btnAiStopOrRetry.text = getString(R.string.retry_summary)
+                        binding.btnAiCopy.visibility =
+                            if (binding.tvAiOutput.text.isNotBlank()) View.VISIBLE else View.GONE
+                    }
+                },
+                onError = { err ->
+                    runOnUiThread {
+                        isAiStreaming = false
+                        binding.aiGlowView.setStreaming(false)
+                        binding.tvAiStatus.text = err
+                        binding.btnAiStopOrRetry.text = getString(R.string.ai_retry)
+                        binding.btnAiCopy.visibility =
+                            if (binding.tvAiOutput.text.isNotBlank()) View.VISIBLE else View.GONE
+                    }
+                }
+            )
         }
     }
 
     private fun startAiPageSummary(tab: BrowserTab) {
         interruptAiSummary()
+        lastAiQuestion = null
         val model = AiSummarizerClient.DEFAULT_MODEL
 
         val rootH = binding.rootContainer.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
@@ -972,6 +1177,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     private fun closeAiSummaryOverlay() {
         interruptAiSummary()
+        lastAiQuestion = null
         binding.aiSummaryOverlay.visibility = View.GONE
         updateBackCallbackState()
     }
@@ -1053,6 +1259,69 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         backCallback.isEnabled = canHandleInApp
     }
 
+    private var lastDockButtonScalePercent = -1
+
+    private fun applyDockButtonScale(settings: BrowserSettings) {
+        val pct = settings.dockButtonScalePercent.coerceIn(70, 150)
+        if (pct == lastDockButtonScalePercent) return
+        lastDockButtonScalePercent = pct
+        val scale = pct / 100f
+        val density = resources.displayMetrics.density
+        fun dp(base: Int) = (base * density * scale).toInt().coerceAtLeast(1)
+
+        fun scaleHeight(view: View, base: Int) {
+            val lp = view.layoutParams ?: return
+            val target = dp(base)
+            if (lp.height != target) {
+                lp.height = target
+                view.layoutParams = lp
+            }
+        }
+        fun scaleWidthHeight(view: View, baseW: Int, baseH: Int) {
+            val lp = view.layoutParams ?: return
+            val tw = dp(baseW)
+            val th = dp(baseH)
+            if (lp.width != tw || lp.height != th) {
+                lp.width = tw
+                lp.height = th
+                view.layoutParams = lp
+            }
+        }
+
+        scaleHeight(binding.bottomBarDock, 56)
+        scaleHeight(binding.homeDockActions, 40)
+        scaleHeight(binding.btnDockBookmarks, 36)
+        scaleHeight(binding.btnDockDownloads, 36)
+        scaleHeight(binding.btnDockExtensions, 36)
+        scaleHeight(binding.btnDockSettings, 36)
+        scaleHeight(binding.addressBarPill, 40)
+        scaleWidthHeight(binding.btnQuickNewTab, 34, 34)
+        scaleWidthHeight(binding.btnTabs, 34, 34)
+        scaleWidthHeight(binding.tvTabCount, 21, 21)
+        scaleWidthHeight(binding.btnMenu, 30, 34)
+        scaleWidthHeight(binding.ivMenuIcon, 18, 18)
+    }
+
+    private fun applyTopBarMode(settings: BrowserSettings) {
+        if (settings.topBarModeEnabled == isTopBarMode) return
+        isTopBarMode = settings.topBarModeEnabled
+        val lp = binding.bottomBar.layoutParams as androidx.constraintlayout.widget.ConstraintLayout.LayoutParams
+        if (isTopBarMode) {
+            lp.topToTop = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+            lp.bottomToBottom = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.UNSET
+        } else {
+            lp.topToTop = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.UNSET
+            lp.bottomToBottom = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+        }
+        binding.bottomBar.layoutParams = lp
+        binding.bottomBar.animate().cancel()
+        binding.bottomBar.translationY = 0f
+        binding.bottomBar.alpha = 1f
+        isBottomBarHidden = false
+        binding.rootContainer.requestApplyInsets()
+        syncUiToActiveTab()
+    }
+
     private fun applyMatrixTheme(settings: BrowserSettings) {
         val enabled = settings.matrixThemeEnabled
         binding.matrixCrtOverlay.configure(
@@ -1063,12 +1332,18 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         binding.matrixBgView.setThemeEnabled(enabled)
         speedDialAdapter.setMatrixTheme(enabled)
 
+        if (enabled) {
+            binding.rootContainer.setBackgroundColor(MatrixThemeManager.BG_CANVAS)
+            EdgeToEdgeHelper.setLightStatusBar(this, false)
+        } else {
+            updateStatusBarThemeColor(currentTab()?.themeColor ?: 0)
+        }
+
         val surface = ContextCompat.getColor(this, R.color.neo_surface)
         val onSurface = ContextCompat.getColor(this, R.color.neo_on_surface)
         val onMuted = ContextCompat.getColor(this, R.color.neo_on_surface_muted)
         val primary = ThemeAccentHelper.resolveAccentColor(this, app)
 
-        binding.rootContainer.setBackgroundColor(if (enabled) MatrixThemeManager.BG_CANVAS else surface)
         binding.startPageOverlay.setBackgroundColor(
             if (enabled) android.graphics.Color.TRANSPARENT else surface
         )
@@ -1138,7 +1413,12 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         } else {
             binding.tvTabCount.background = ContextCompat.getDrawable(this, R.drawable.bg_pill)
         }
-        binding.viewAddressProgress.setBackgroundColor(ThemeAccentHelper.progressBarColor(this, app))
+        val progressColor = ThemeAccentHelper.progressBarColor(this, app)
+        binding.viewAddressProgress.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 26f * resources.displayMetrics.density
+            setColor(progressColor)
+        }
 
         binding.searchOverlay.setBackgroundColor(if (enabled) MatrixThemeManager.BG_CANVAS else surface)
         binding.etSearchInput.setTextColor(if (enabled) MatrixThemeManager.TEXT_PRIMARY else onSurface)
@@ -1198,6 +1478,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 binding.ivStartEngineIcon.setImageResource(engineIconRes(engine))
                 binding.cardSpeedDial.visibility = if (settings.homepageShowSpeedDial) View.VISIBLE else View.GONE
                 applyMatrixTheme(settings)
+                applyDockButtonScale(settings)
+                applyTopBarMode(settings)
             }
         }
         lifecycleScope.launch {
@@ -1226,11 +1508,49 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         }
         lifecycleScope.launch {
             app.downloadEngine.tasks.collectLatest { tasks ->
-                val hasActive = tasks.any {
+                val active = tasks.filter {
                     it.status == DownloadStatus.RUNNING || it.status == DownloadStatus.QUEUED
                 }
+                val hasActive = active.isNotEmpty()
                 binding.viewMenuBadge.visibility = if (hasActive) View.VISIBLE else View.GONE
+
+                // 下载进度上岛：顶部悬浮胶囊实时显示主任务进度，点击进入下载管理
+                if (hasActive) {
+                    val primary = active.first()
+                    binding.downloadIsland.visibility = View.VISIBLE
+                    val speedText = if (primary.status == DownloadStatus.RUNNING && primary.speedBytesPerSec > 0) {
+                        " · ${DownloadFormatter.formatSpeed(primary.speedBytesPerSec)}"
+                    } else ""
+                    binding.tvDownloadIslandText.text =
+                        "${primary.fileName} ${primary.progressPercent}%$speedText"
+                    binding.pgDownloadIsland.isIndeterminate = primary.totalBytes <= 0L
+                    if (!binding.pgDownloadIsland.isIndeterminate) {
+                        binding.pgDownloadIsland.progress = primary.progressPercent
+                    }
+                } else {
+                    binding.downloadIsland.visibility = View.GONE
+                }
+
+                // 下载完成后立刻跳转到下载菜单（仅限 Neo 前台时）
+                val completedIds = tasks
+                    .filter { it.status == DownloadStatus.COMPLETED }
+                    .map { it.id }
+                    .toSet()
+                if (downloadObserverReady) {
+                    val newlyCompleted = completedIds - previouslyCompletedDownloadIds
+                    if (newlyCompleted.isNotEmpty() && active.isEmpty() &&
+                        lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                    ) {
+                        startActivity(Intent(this@MainActivity, DownloadManagerActivity::class.java))
+                    }
+                } else {
+                    downloadObserverReady = true
+                }
+                previouslyCompletedDownloadIds = completedIds
             }
+        }
+        binding.downloadIsland.setOnClickListener {
+            startActivity(Intent(this, DownloadManagerActivity::class.java))
         }
     }
 
@@ -1280,6 +1600,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         currentTab()?.refreshThumbnail()
         activeTabIndex = index
         tabs.forEachIndexed { i, tab ->
+            tab.isActiveTab = (i == index)
             tab.surfaceView.visibility = when {
                 i != index || tab.isHome -> View.GONE
                 tab.isSurfaceReadyForDisplay -> View.VISIBLE
@@ -1291,7 +1612,9 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             binding.tvFindCount.text = if (numberOfMatches > 0) "${activeOrdinal + 1}/$numberOfMatches" else "0/0"
         }
         app.extensionManager.notifyTabActivated(active.id)
+        updateStatusBarThemeColor(active.themeColor)
         syncUiToActiveTab()
+        updateMediaPolling()
     }
 
     private fun loadInActiveTab(url: String) {
@@ -1319,12 +1642,14 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         } else if (!visible && !isBottomBarHidden) {
             isBottomBarHidden = true
             val dist = binding.bottomBar.height.takeIf { it > 0 }?.toFloat() ?: 220f
-            binding.bottomBar.animate().translationY(dist).alpha(0f).setDuration(180).start()
+            val hideDir = if (isTopBarMode) -dist else dist
+            binding.bottomBar.animate().translationY(hideDir).alpha(0f).setDuration(180).start()
         }
     }
 
     private fun syncUiToActiveTab() {
         val tab = currentTab() ?: return
+        val settings = app.browserRepository.settings.value
         updateTabBadge()
 
         if (tab.isHome) {
@@ -1343,6 +1668,33 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         binding.tvStartAdCount.text = getString(R.string.blocked_ads_fmt, blockedAdsCount)
         binding.startSearchBox.post { updateHomeDockSwap() }
         binding.btnQuickNewTab.visibility = if (tab.isHome) View.GONE else View.VISIBLE
+
+        if (tab.isHome && HOME_WEATHER_ASK_AI_ENABLED) {
+            binding.homeInfoRow.visibility = View.VISIBLE
+            binding.btnAskAiHome.visibility = if (settings.aiGlobalEnabled) View.VISIBLE else View.GONE
+            if (!weatherFetchedOnce && binding.tvHomeWeatherText.text.isNullOrBlank()) {
+                refreshHomeWeather()
+            }
+        } else {
+            binding.homeInfoRow.visibility = View.GONE
+        }
+
+        // 主页顶部更新公告横幅：发现新版本时展示，可按版本关闭/跳过
+        val plan = pendingUpdatePlan
+        if (tab.isHome && plan != null &&
+            plan.versionName != OtaUpdateManager.getDismissedBannerVersion(this) &&
+            !OtaUpdateManager.isVersionSkipped(this, plan.versionName)
+        ) {
+            binding.homeUpdateBanner.visibility = View.VISIBLE
+            binding.tvUpdateBannerText.text = getString(R.string.banner_update_fmt, plan.versionName)
+        } else {
+            binding.homeUpdateBanner.visibility = View.GONE
+        }
+
+        if (!settings.aiGlobalEnabled) {
+            binding.btnAiFloatingPrompt.visibility = View.GONE
+        }
+
         updateBackCallbackState()
         updateMatrixGlitchState()
     }
@@ -1512,7 +1864,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 val t = tabs[position]
                 val cb = holder.b
                 val isActive = (position == activeTabIndex)
-                val pageName = t.title.takeIf { it.isNotBlank() } ?: if (t.isHome) "主页" else "网页"
+                val pageName = t.title.takeIf { it.isNotBlank() } ?: if (t.isHome) getString(R.string.tab_fallback_home) else getString(R.string.tab_fallback_page)
                 cb.tvTabTitle.text = pageName
                 cb.tvTabTypeBadge.visibility = if (t.isIncognito) View.VISIBLE else View.GONE
                 cb.tvTabActiveDot.visibility = if (isActive && !t.isIncognito) View.VISIBLE else View.GONE
@@ -1579,7 +1931,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     if (tabs.isEmpty()) {
                         openNewTab(BrowserTab.HOME_URL, incognito = false, switchTo = true)
                     }
-                    b.tvTabsHeader.text = "标签页 (${tabs.size})"
+                    b.tvTabsHeader.text = getString(R.string.tabs_header_fmt, tabs.size)
                     b.btnRestoreClosedTab.visibility = if (closedTabUrls.isNotEmpty()) View.VISIBLE else View.GONE
                     updateSheetListHeight()
                     notifyDataSetChanged()
@@ -1587,7 +1939,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             }
         }
 
-        b.tvTabsHeader.text = "标签页 (${tabs.size})"
+        b.tvTabsHeader.text = getString(R.string.tabs_header_fmt, tabs.size)
         b.rvTabs.layoutManager = GridLayoutManager(this, 2)
         b.rvTabs.adapter = tabAdapter
         b.btnRestoreClosedTab.visibility = if (closedTabUrls.isNotEmpty()) View.VISIBLE else View.GONE
@@ -1631,7 +1983,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 val targetTab = tabs[pos]
                 HapticHelper.tick(viewHolder.itemView)
                 closeTab(targetTab.id)
-                b.tvTabsHeader.text = "标签页 (${tabs.size})"
+                b.tvTabsHeader.text = getString(R.string.tabs_header_fmt, tabs.size)
                 b.btnRestoreClosedTab.visibility = if (closedTabUrls.isNotEmpty()) View.VISIBLE else View.GONE
                 updateSheetListHeight()
                 tabAdapter.notifyDataSetChanged()
@@ -1689,6 +2041,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             MatrixThemeManager.styleChip(b.chipToggleDesktop, true)
             MatrixThemeManager.styleChip(b.chipToggleAdBlock, true)
             MatrixThemeManager.styleChip(b.chipToggleNoImage, true)
+            MatrixThemeManager.styleChip(b.chipToggleAi, true)
             val cardParent = b.menuGrid.parent as? View
             cardParent?.let { MatrixThemeManager.applyCardColors(it, true, R.drawable.bg_card, cornerDp = 20f) }
         }
@@ -1698,6 +2051,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         b.chipToggleDesktop.isChecked = tab?.isDesktopUaOverride == true
         b.chipToggleAdBlock.isChecked = settings.adBlockEnabled
         b.chipToggleNoImage.isChecked = settings.blockImages
+        b.chipToggleAi.isChecked = settings.aiGlobalEnabled
 
         b.chipToggleIncognito.setOnClickListener {
             dialog.dismiss()
@@ -1737,6 +2091,11 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             app.browserRepository.updateSettings { it.copy(blockImages = next) }
             currentTab()?.reload()
         }
+        b.chipToggleAi.setOnClickListener {
+            val next = !app.browserRepository.settings.value.aiGlobalEnabled
+            app.browserRepository.updateSettings { it.copy(aiGlobalEnabled = next) }
+            syncUiToActiveTab()
+        }
 
         val isBookmarked = tab != null && !tab.isHome && app.browserRepository.isBookmarked(tab.currentUrl)
         val activeDownloads = app.downloadEngine.tasks.value.count {
@@ -1748,60 +2107,66 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             val title: String,
             val iconRes: Int,
             val badge: String? = null,
+            val visible: Boolean = true,
             val action: () -> Unit
         )
 
         val isLoading = tab != null && !tab.isHome && tab.progress in 1..99
         val isWhitelisted = tab != null && !tab.isHome && app.browserRepository.isDarkWhitelisted(tab.currentUrl)
+        val aiEnabled = app.browserRepository.settings.value.aiGlobalEnabled
         val entries = listOf(
             MenuEntry(
-                if (isLoading) "停止加载" else "刷新网页",
+                if (isLoading) getString(R.string.menu_stop_loading) else getString(R.string.menu_refresh),
                 if (isLoading) R.drawable.ic_close else R.drawable.ic_refresh
             ) {
                 if (tab == null || tab.isHome) {
-                    Toast.makeText(this, "当前处于主页", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, getString(R.string.toast_on_home), Toast.LENGTH_SHORT).show()
                 } else if (isLoading) {
                     tab.stopLoading()
                 } else {
                     tab.reload()
                 }
             },
-            MenuEntry("AI 总结", R.drawable.ic_chatgpt) {
+            MenuEntry(getString(R.string.ai_summarize), R.drawable.ic_chatgpt, visible = aiEnabled) {
                 if (tab == null || tab.isHome) {
-                    Toast.makeText(this, "请先打开一个网页再使用 AI 总结", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, getString(R.string.toast_ai_need_page), Toast.LENGTH_SHORT).show()
                 } else {
                     startAiPageSummary(tab)
                 }
             },
             MenuEntry(
-                if (isBookmarked) "已收藏" else "添加书签",
+                if (isBookmarked) getString(R.string.menu_bookmarked) else getString(R.string.menu_add_bookmark),
                 if (isBookmarked) R.drawable.ic_bookmark_filled else R.drawable.ic_bookmark
             ) {
                 if (tab == null || tab.isHome) {
-                    Toast.makeText(this, "主页无法收藏", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, getString(R.string.toast_home_cannot_bookmark), Toast.LENGTH_SHORT).show()
                 } else {
                     val added = app.browserRepository.toggleBookmark(tab.title, tab.currentUrl)
-                    Toast.makeText(this, if (added) "已添加到书签" else "已取消收藏", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        this,
+                        if (added) getString(R.string.toast_bookmark_added) else getString(R.string.toast_bookmark_removed),
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             },
-            MenuEntry("书签/历史", R.drawable.ic_history) {
+            MenuEntry(getString(R.string.menu_bookmarks_history), R.drawable.ic_history) {
                 openUrlActivityLauncher.launch(Intent(this, BookmarksHistoryActivity::class.java))
             },
             MenuEntry(
-                "下载管理",
+                getString(R.string.download_manager),
                 R.drawable.ic_download,
                 badge = if (activeDownloads > 0) activeDownloads.toString() else null
             ) {
                 startActivity(Intent(this, DownloadManagerActivity::class.java))
             },
             MenuEntry(
-                "Firefox 扩展",
+                getString(R.string.extensions_title),
                 R.drawable.ic_extension,
                 badge = if (enabledExts > 0) enabledExts.toString() else null
             ) {
                 openUrlActivityLauncher.launch(Intent(this, ExtensionsActivity::class.java))
             },
-            MenuEntry("页内查找", R.drawable.ic_find) {
+            MenuEntry(getString(R.string.menu_find_in_page), R.drawable.ic_find) {
                 if (tab != null && !tab.isHome) {
                     setBottomBarVisible(true)
                     binding.findInPageBar.visibility = View.VISIBLE
@@ -1818,64 +2183,64 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     updateBackCallbackState()
                 }
             },
-            MenuEntry("分享链接", R.drawable.ic_share) {
+            MenuEntry(getString(R.string.menu_share_link), R.drawable.ic_share) {
                 if (tab != null && !tab.isHome) {
                     val sendIntent = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
                         putExtra(Intent.EXTRA_SUBJECT, tab.title)
                         putExtra(Intent.EXTRA_TEXT, "${tab.title}\n${tab.currentUrl}")
                     }
-                    startActivity(Intent.createChooser(sendIntent, "分享网页"))
+                    startActivity(Intent.createChooser(sendIntent, getString(R.string.share_webpage_title)))
                 }
             },
-            MenuEntry("字体缩放", R.drawable.ic_zoom) {
+            MenuEntry(getString(R.string.menu_font_zoom), R.drawable.ic_zoom) {
                 showTextZoomDialog()
             },
-            MenuEntry("后退", R.drawable.ic_back) {
+            MenuEntry(getString(R.string.menu_back), R.drawable.ic_back) {
                 tab?.goBack()
                 syncUiToActiveTab()
             },
-            MenuEntry("前进", R.drawable.ic_forward) {
+            MenuEntry(getString(R.string.menu_forward), R.drawable.ic_forward) {
                 tab?.goForward()
                 syncUiToActiveTab()
             },
-            MenuEntry("返回主页", R.drawable.ic_home) {
+            MenuEntry(getString(R.string.menu_go_home), R.drawable.ic_home) {
                 tab?.goHome()
                 syncUiToActiveTab()
             },
-            MenuEntry("网页源码", R.drawable.ic_code) {
+            MenuEntry(getString(R.string.menu_page_source), R.drawable.ic_code) {
                 showPageSourceDialog()
             },
             MenuEntry(
-                if (isWhitelisted) "移出深色白名单" else "深色白名单",
+                if (isWhitelisted) getString(R.string.menu_dark_whitelist_remove) else getString(R.string.menu_dark_whitelist_add),
                 R.drawable.ic_dark_mode
             ) {
                 if (tab == null || tab.isHome) {
-                    Toast.makeText(this, "可在设置 → 深色模式网页白名单 中管理", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, getString(R.string.toast_whitelist_manage_hint), Toast.LENGTH_SHORT).show()
                 } else {
                     val added = app.browserRepository.toggleDarkWhitelist(tab.currentUrl)
                     DarkReaderEngine.applyToTab(this, tab, app.browserRepository.settings.value)
                     Toast.makeText(
                         this,
-                        if (added) "已加入深色白名单，保留原色" else "已移出深色白名单",
+                        if (added) getString(R.string.toast_dark_whitelist_added) else getString(R.string.toast_dark_whitelist_removed),
                         Toast.LENGTH_SHORT
                     ).show()
                 }
             },
-            MenuEntry("添加到首页", R.drawable.ic_add) {
+            MenuEntry(getString(R.string.menu_add_to_home), R.drawable.ic_add) {
                 if (tab != null && !tab.isHome) {
                     app.browserRepository.addSpeedDial(tab.title, tab.currentUrl)
-                    Toast.makeText(this, "已添加到首页快捷访问", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, getString(R.string.toast_speed_dial_added), Toast.LENGTH_SHORT).show()
                 } else {
                     promptAddSpeedDial()
                 }
             },
-            MenuEntry("设置", R.drawable.ic_settings) {
+            MenuEntry(getString(R.string.settings_short), R.drawable.ic_settings) {
                 startActivity(Intent(this, SettingsActivity::class.java))
             }
         )
 
-        entries.forEach { entry ->
+        entries.filter { it.visible }.forEach { entry ->
             val itemBinding = ItemGridMenuBinding.inflate(layoutInflater, b.menuGrid, false)
             itemBinding.tvMenuItemTitle.text = entry.title
             itemBinding.ivMenuItemIcon.setImageResource(entry.iconRes)
@@ -2190,7 +2555,10 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     }
 
     override fun onTabUrlChanged(tabId: Int, url: String) {
-        if (currentTab()?.id == tabId) syncUiToActiveTab()
+        if (currentTab()?.id == tabId) {
+            syncUiToActiveTab()
+            updateMediaPolling()
+        }
     }
 
     override fun onTabProgressChanged(tabId: Int, progress: Int) {
@@ -2253,6 +2621,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         }
         if (currentTab()?.id == tabId) {
             syncUiToActiveTab()
+            updateMediaPolling()
             if (url.contains("addons.mozilla.org", ignoreCase = true)) {
                 checkAmoPageForAddon(url)
             }
@@ -2430,6 +2799,163 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             .show()
     }
 
+    override fun onThemeColorChanged(tabId: Int, color: Int) {
+        if (currentTab()?.id == tabId) {
+            updateStatusBarThemeColor(color)
+        }
+    }
+
+    private fun updateStatusBarThemeColor(color: Int) {
+        val settings = app.browserRepository.settings.value
+        if (settings.matrixThemeEnabled) return
+
+        val finalColor = if (color == 0) {
+            ContextCompat.getColor(this, R.color.neo_surface)
+        } else {
+            color
+        }
+
+        binding.rootContainer.setBackgroundColor(finalColor)
+        val isLight = androidx.core.graphics.ColorUtils.calculateLuminance(finalColor) > 0.5
+        EdgeToEdgeHelper.setLightStatusBar(this, isLight)
+    }
+
+    // --- 媒体播放器同步系统：网页媒体播放状态 → 系统媒体会话（通知栏/锁屏控制） ---
+
+    private val mediaPollHandler = Handler(Looper.getMainLooper())
+    private var systemMediaSession: MediaSession? = null
+    private var systemMediaTabId: Int = -1
+    private var mediaPollRunning: Boolean = false
+    private var lastWebMediaPlaying: Boolean = false
+
+    private val mediaPollRunnable = object : Runnable {
+        override fun run() {
+            if (!mediaPollRunning) return
+            val tab = currentTab()
+            if (tab == null || tab.isHome || tab.engineType != EngineType.WEBVIEW) {
+                updateMediaPolling()
+                return
+            }
+            tab.evaluateScript(WebViewTabSurface.MEDIA_STATE_JS) { result ->
+                handleWebMediaState(tab, result)
+            }
+            mediaPollHandler.postDelayed(this, 2000)
+        }
+    }
+
+    private fun updateMediaPolling() {
+        val tab = currentTab()
+        val shouldPoll = tab != null && !tab.isHome && tab.engineType == EngineType.WEBVIEW
+        if (shouldPoll && !mediaPollRunning) {
+            mediaPollRunning = true
+            mediaPollHandler.removeCallbacks(mediaPollRunnable)
+            mediaPollHandler.post(mediaPollRunnable)
+        } else if (!shouldPoll && mediaPollRunning) {
+            mediaPollRunning = false
+            mediaPollHandler.removeCallbacks(mediaPollRunnable)
+        }
+    }
+
+    private fun handleWebMediaState(tab: BrowserTab, result: String?) {
+        if (result.isNullOrBlank() || result == "null") {
+            // 页面无媒体：若系统会话仍在暂停态则释放，播放态则降为暂停
+            if (systemMediaSession != null && systemMediaTabId == tab.id) {
+                if (lastWebMediaPlaying) {
+                    setSystemPlaybackState(PlaybackState.STATE_PAUSED)
+                    lastWebMediaPlaying = false
+                } else {
+                    releaseSystemMediaSession()
+                }
+            }
+            return
+        }
+        try {
+            val o = JSONObject(result)
+            val playing = o.optBoolean("p")
+            val durationMs = (o.optDouble("d", 0.0) * 1000).toLong()
+            lastWebMediaPlaying = playing
+            ensureSystemMediaSession(tab.id)
+            updateSystemMediaMetadata(tab.title, null, durationMs)
+            setSystemPlaybackState(if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED)
+        } catch (_: Exception) {
+        }
+    }
+
+    override fun onTabMediaStateChanged(tabId: Int, playing: Boolean, title: String?, artist: String?, durationMs: Long) {
+        val tab = tabs.firstOrNull { it.id == tabId } ?: return
+        if (playing) {
+            ensureSystemMediaSession(tabId)
+            updateSystemMediaMetadata(title?.takeIf { it.isNotBlank() } ?: tab.title, artist, durationMs)
+            setSystemPlaybackState(PlaybackState.STATE_PLAYING)
+        } else if (systemMediaSession != null && systemMediaTabId == tabId) {
+            setSystemPlaybackState(PlaybackState.STATE_PAUSED)
+        }
+    }
+
+    private fun ensureSystemMediaSession(tabId: Int) {
+        if (systemMediaSession != null && systemMediaTabId == tabId) return
+        releaseSystemMediaSession()
+        val session = MediaSession(this, "Neo Web Media")
+        session.setCallback(object : MediaSession.Callback() {
+            override fun onPlay() {
+                currentTab()?.surface?.playMedia()
+            }
+
+            override fun onPause() {
+                currentTab()?.surface?.pauseMedia()
+            }
+
+            override fun onStop() {
+                currentTab()?.surface?.pauseMedia()
+                releaseSystemMediaSession()
+            }
+
+            override fun onSeekTo(pos: Long) {
+                currentTab()?.surface?.seekMedia(pos)
+            }
+        })
+        systemMediaSession = session
+        systemMediaTabId = tabId
+    }
+
+    private fun updateSystemMediaMetadata(title: String?, artist: String?, durationMs: Long) {
+        val session = systemMediaSession ?: return
+        val builder = MediaMetadata.Builder()
+            .putText(MediaMetadata.METADATA_KEY_TITLE, title ?: getString(R.string.tab_fallback_page))
+        if (!artist.isNullOrBlank()) {
+            builder.putText(MediaMetadata.METADATA_KEY_ARTIST, artist)
+            builder.putText(MediaMetadata.METADATA_KEY_ALBUM, artist)
+        }
+        if (durationMs > 0) {
+            builder.putLong(MediaMetadata.METADATA_KEY_DURATION, durationMs)
+        }
+        session.setMetadata(builder.build())
+    }
+
+    private fun setSystemPlaybackState(state: Int) {
+        val session = systemMediaSession ?: return
+        val actions = PlaybackState.ACTION_PLAY or
+                PlaybackState.ACTION_PAUSE or
+                PlaybackState.ACTION_STOP or
+                PlaybackState.ACTION_SEEK_TO
+        session.setPlaybackState(
+            PlaybackState.Builder()
+                .setState(state, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
+                .setActions(actions)
+                .build()
+        )
+    }
+
+    private fun releaseSystemMediaSession() {
+        try {
+            systemMediaSession?.release()
+        } catch (_: Exception) {
+        }
+        systemMediaSession = null
+        systemMediaTabId = -1
+        lastWebMediaPlaying = false
+    }
+
     override fun onBlockedAdIncrement() {
         blockedAdsCount++
         runOnUiThread {
@@ -2472,6 +2998,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     override fun closeTab(tabId: Int) {
         val idx = tabs.indexOfFirst { it.id == tabId }
         if (idx < 0) return
+        if (systemMediaTabId == tabId) releaseSystemMediaSession()
         val target = tabs.removeAt(idx)
         if (!target.isHome) closedTabUrls.addLast(target.currentUrl)
         binding.webViewContainer.removeView(target.surfaceView)
@@ -2694,7 +3221,11 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         override fun onBindViewHolder(holder: VH, position: Int) {
             val row = items[position]
             holder.b.tvSuggestTitle.text = row.title
+            // 搜索建议与直达操作不展示网址（直达项标题中已包含网址/查询内容）
+            val hideUrl = row.kind == SuggestionKind.ONLINE_SEARCH ||
+                row.kind == SuggestionKind.DIRECT_ACTION
             holder.b.tvSuggestUrl.text = row.url
+            holder.b.tvSuggestUrl.visibility = if (hideUrl) View.GONE else View.VISIBLE
             holder.b.ivSuggestIcon.setImageResource(
                 when (row.kind) {
                     SuggestionKind.BOOKMARK -> R.drawable.ic_bookmark_filled
@@ -2711,6 +3242,9 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     override fun onDestroy() {
         app.extensionManager.tabHost = null
+        mediaPollRunning = false
+        mediaPollHandler.removeCallbacks(mediaPollRunnable)
+        releaseSystemMediaSession()
         tabs.forEach { it.destroy() }
         tabs.clear()
         super.onDestroy()

@@ -18,6 +18,12 @@ object EdgeToEdgeHelper {
         controller.isAppearanceLightNavigationBars = !isNight
     }
 
+    fun setLightStatusBar(activity: Activity, isLight: Boolean) {
+        val window = activity.window
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = isLight
+    }
+
     fun applySystemBarPadding(root: View, padBottom: Boolean = true) {
         (root.context as? Activity)?.let { configureSystemBars(it) }
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->

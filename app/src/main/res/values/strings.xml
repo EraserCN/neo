@@ -21,6 +21,7 @@
     <string name="addon_install_hint">可一键下载并安装到 Neo 浏览器</string>
     <string name="install_addon">安装插件</string>
     <string name="ai_summarize">AI 总结</string>
+    <string name="ai_smart">AI 智能</string>
     <string name="find_in_page_hint">页内查找...</string>
     <string name="clipboard_tag">剪贴板</string>
     <string name="visit_action">访问 →</string>
@@ -67,6 +68,8 @@
     <string name="ai_auto_prompt">长文自动弹出 AI 总结按钮</string>
     <string name="home_pill_badge">主页内核药丸</string>
     <string name="bottom_glass_opacity">底栏液态玻璃不透明度</string>
+    <string name="dock_button_scale">底栏按键大小</string>
+    <string name="top_bar_mode">底栏移到顶部（类 Chrome）</string>
     <string name="app_language">界面语言</string>
     <string name="lang_system">跟随系统</string>
     <string name="lang_zh">简体中文</string>
@@ -135,6 +138,19 @@
     <string name="ai_done_fmt">%1$s 总结完成</string>
     <string name="ai_retry">重试</string>
 
+    <!-- Ask AI (homepage) -->
+    <string name="ask_ai_home">问 AI</string>
+    <string name="ai_ask_title">问 AI</string>
+    <string name="ai_question_hint">输入你的问题…</string>
+    <string name="ai_ask_send">发送</string>
+    <string name="ai_answering_fmt">正在由 %1$s 回答...</string>
+    <string name="ai_answer_done_fmt">%1$s 回答完成</string>
+
+    <!-- Update banner -->
+    <string name="banner_update_desc">更新公告</string>
+    <string name="banner_dismiss">关闭</string>
+    <string name="banner_update_fmt">发现新版本 v%1$s，点击查看更新</string>
+
     <!-- Settings misc -->
     <string name="whitelist_count_fmt">%1$d 个</string>
     <string name="threads_fmt">%1$d 线程</string>
@@ -182,4 +198,34 @@
     <string name="whitelist_add">添加</string>
     <string name="whitelist_added_fmt">已添加到白名单：%1$s</string>
     <string name="whitelist_invalid">域名无效或已在白名单中</string>
+
+    <!-- Secondary menu (grid menu) & tab switcher -->
+    <string name="menu_stop_loading">停止加载</string>
+    <string name="menu_refresh">刷新网页</string>
+    <string name="toast_on_home">当前处于主页</string>
+    <string name="toast_ai_need_page">请先打开一个网页再使用 AI 总结</string>
+    <string name="menu_bookmarked">已收藏</string>
+    <string name="menu_add_bookmark">添加书签</string>
+    <string name="toast_home_cannot_bookmark">主页无法收藏</string>
+    <string name="toast_bookmark_added">已添加到书签</string>
+    <string name="toast_bookmark_removed">已取消收藏</string>
+    <string name="menu_bookmarks_history">书签/历史</string>
+    <string name="menu_find_in_page">页内查找</string>
+    <string name="menu_share_link">分享链接</string>
+    <string name="share_webpage_title">分享网页</string>
+    <string name="menu_font_zoom">字体缩放</string>
+    <string name="menu_back">后退</string>
+    <string name="menu_forward">前进</string>
+    <string name="menu_go_home">返回主页</string>
+    <string name="menu_page_source">网页源码</string>
+    <string name="menu_dark_whitelist_add">深色白名单</string>
+    <string name="menu_dark_whitelist_remove">移出深色白名单</string>
+    <string name="toast_whitelist_manage_hint">可在设置 → 深色模式网页白名单 中管理</string>
+    <string name="toast_dark_whitelist_added">已加入深色白名单，保留原色</string>
+    <string name="toast_dark_whitelist_removed">已移出深色白名单</string>
+    <string name="menu_add_to_home">添加到首页</string>
+    <string name="toast_speed_dial_added">已添加到首页快捷访问</string>
+    <string name="tabs_header_fmt">标签页 (%1$d)</string>
+    <string name="tab_fallback_home">主页</string>
+    <string name="tab_fallback_page">网页</string>
 </resources>
