@@ -29,6 +29,7 @@ class ChangelogActivity : AppCompatActivity() {
             version = "v1.0.8",
             tag = "当前版本",
             items = listOf(
+                "主页 neo 标识下方新增内核药丸图标（按当前内核展示蓝药丸或红药丸），支持点击触感反馈及长按/设置开关控制",
                 "精简设置页文案，移除括号及冗余描述性文字；检查更新右侧直接展示当前更新状态（无更新时显示「已是最新版本」）"
             )
         ),

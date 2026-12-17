@@ -87,6 +87,15 @@
                         android:contentDescription="neo"
                         android:scaleType="fitCenter"
                         android:src="@drawable/ic_neo_matrix_text" />
+
+                    <com.neo.browser.ui.PillEngineBadgeView
+                        android:id="@+id/pillEngineBadge"
+                        android:layout_width="64dp"
+                        android:layout_height="30dp"
+                        android:layout_marginTop="8dp"
+                        android:clickable="true"
+                        android:contentDescription="内核标志"
+                        android:focusable="true" />
                 </LinearLayout>
 
                 <!-- Spacer 1: neo -> 留白 -> 搜索栏 -->

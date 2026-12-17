@@ -268,6 +268,26 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             Toast.makeText(this, if (next) "已开启广告拦截" else "已关闭广告拦截", Toast.LENGTH_SHORT).show()
         }
 
+        binding.pillEngineBadge.setOnClickListener {
+            HapticHelper.confirm(it)
+            binding.pillEngineBadge.playTapFeedback()
+            if (app.browserRepository.settings.value.matrixThemeEnabled) {
+                binding.matrixCrtOverlay.triggerGlitchBurst()
+            }
+        }
+        binding.pillEngineBadge.setOnLongClickListener {
+            HapticHelper.tick(it)
+            MaterialAlertDialogBuilder(this)
+                .setTitle("关闭主页药丸图标")
+                .setMessage("确定关闭主页的药丸图案吗？后续可在设置中重新显示。")
+                .setPositiveButton("关闭") { _, _ ->
+                    app.browserRepository.updateSettings { s -> s.copy(showHomePillBadge = false) }
+                }
+                .setNegativeButton("取消", null)
+                .show()
+            true
+        }
+
         binding.startPageOverlay.setOnScrollChangeListener { _, _, _, _, _ ->
             binding.matrixCrtOverlay.notifyScrolling()
         }
@@ -961,6 +981,12 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         } else {
             binding.ivBrandTitle.clearColorFilter()
         }
+
+        binding.pillEngineBadge.visibility = if (settings.showHomePillBadge) View.VISIBLE else View.GONE
+        binding.pillEngineBadge.configure(
+            isRedPill = (app.activeEngineType == com.neo.browser.engine.EngineType.GECKO),
+            isMatrixMode = enabled
+        )
 
         // Apply crisp bordered HUD surfaces + high-contrast text across all containers
         MatrixThemeManager.applyCardColors(binding.startSearchBox, enabled, R.drawable.bg_capsule_dock, cornerDp = 25f)

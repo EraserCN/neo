@@ -88,6 +88,7 @@ data class BrowserSettings(
     val restoreTabsOnStart: Boolean = true,
     val javaScriptEnabled: Boolean = true,
     val aiAutoPromptEnabled: Boolean = true,
+    val showHomePillBadge: Boolean = true,
     val matrixThemeEnabled: Boolean = false,
     val matrixCrtEnabled: Boolean = true,
     val matrixGlitchEnabled: Boolean = true

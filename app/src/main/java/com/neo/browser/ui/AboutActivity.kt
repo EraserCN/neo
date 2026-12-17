@@ -1,6 +1,7 @@
 package com.neo.browser.ui
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -91,9 +92,15 @@ class AboutActivity : AppCompatActivity() {
             }
             logoTapCount++
             if (logoTapCount >= 5) {
+                binding.ivAboutLogo.isEnabled = false
                 setMatrixThemeUnlocked(this, true)
                 HapticHelper.confirm(it)
-                Toast.makeText(this, "已解锁隐藏模式：Matrix Mode", Toast.LENGTH_LONG).show()
+                binding.matrixIntroView.play {
+                    if (!isFinishing && !isDestroyed) {
+                        setResult(RESULT_OK, Intent().putExtra("scroll_to_matrix", true))
+                        finish()
+                    }
+                }
             }
         }
     }

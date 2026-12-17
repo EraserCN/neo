@@ -16,6 +16,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.neo.browser.NeoApp
+import com.neo.browser.R
 import com.neo.browser.browser.DarkReaderEngine
 import com.neo.browser.data.SearchEngine
 import com.neo.browser.data.UserAgentPreset
@@ -51,6 +52,18 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    private var pendingScrollToMatrix = false
+
+    private val aboutLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK &&
+            result.data?.getBooleanExtra("scroll_to_matrix", false) == true
+        ) {
+            pendingScrollToMatrix = true
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -75,6 +88,7 @@ class SettingsActivity : AppCompatActivity() {
                 binding.swDarkWeb.isChecked = s.forceDarkWeb
                 binding.tvDarkWhitelistCount.text = "${s.darkModeWhitelist.size} 个"
                 binding.swAiAutoPrompt.isChecked = s.aiAutoPromptEnabled
+                binding.swHomePillBadge.isChecked = s.showHomePillBadge
                 binding.swMatrixTheme.isChecked = s.matrixThemeEnabled
                 binding.swMatrixCrt.isChecked = s.matrixCrtEnabled
                 binding.swMatrixGlitch.isChecked = s.matrixGlitchEnabled
@@ -87,6 +101,8 @@ class SettingsActivity : AppCompatActivity() {
                     s.matrixThemeEnabled,
                     binding.toolbar
                 )
+                applyFixedMatrixSectionTheme()
+                refreshEngineUi(app)
             }
         }
 
@@ -139,6 +155,11 @@ class SettingsActivity : AppCompatActivity() {
         }
         binding.swAiAutoPrompt.setOnCheckedChangeListener { _, checked ->
             repo.updateSettings { it.copy(aiAutoPromptEnabled = checked) }
+        }
+        binding.swHomePillBadge.setOnCheckedChangeListener { _, checked ->
+            if (repo.settings.value.showHomePillBadge != checked) {
+                repo.updateSettings { it.copy(showHomePillBadge = checked) }
+            }
         }
         binding.swMatrixTheme.setOnCheckedChangeListener { _, checked ->
             if (repo.settings.value.matrixThemeEnabled != checked) {
@@ -224,8 +245,19 @@ class SettingsActivity : AppCompatActivity() {
         }
 
         binding.rowAbout.setOnClickListener {
-            startActivity(Intent(this, AboutActivity::class.java))
+            aboutLauncher.launch(Intent(this, AboutActivity::class.java))
         }
+    }
+
+    private fun applyFixedMatrixSectionTheme() {
+        binding.tvMatrixThemeHeader.setTextColor(MatrixThemeManager.ACCENT_CYAN)
+        MatrixThemeManager.applyCardColors(
+            binding.cardMatrixTheme,
+            true,
+            R.drawable.bg_card,
+            cornerDp = 20f
+        )
+        MatrixThemeManager.applyReadableContrastTree(binding.cardMatrixTheme, true)
     }
 
     private fun showDarkWhitelistDialog(repo: com.neo.browser.data.BrowserRepository) {
@@ -280,6 +312,17 @@ class SettingsActivity : AppCompatActivity() {
         val vis = if (unlocked) View.VISIBLE else View.GONE
         binding.tvMatrixThemeHeader.visibility = vis
         binding.cardMatrixTheme.visibility = vis
+        if (unlocked) {
+            applyFixedMatrixSectionTheme()
+        }
+        if (pendingScrollToMatrix && unlocked) {
+            pendingScrollToMatrix = false
+            binding.settingsScrollView.post {
+                val offset = (16 * resources.displayMetrics.density).toInt()
+                val targetY = (binding.tvMatrixThemeHeader.top - offset).coerceAtLeast(0)
+                binding.settingsScrollView.smoothScrollTo(0, targetY)
+            }
+        }
     }
 
     private fun setupEngineControls(app: NeoApp) {
@@ -287,10 +330,13 @@ class SettingsActivity : AppCompatActivity() {
         binding.btnSwitchEngine.setOnClickListener {
             if (isDownloadingPlugin) return@setOnClickListener
             val active = app.activeEngineType
+            val matrix = app.browserRepository.settings.value.matrixThemeEnabled
+            val geckoName = if (matrix) "Redpill" else "GeckoView"
+            val webViewName = if (matrix) "Bluepill" else "System WebView"
             if (active == EngineType.GECKO) {
                 MaterialAlertDialogBuilder(this)
-                    .setTitle("切换回 System WebView")
-                    .setMessage("将切换为轻量 System WebView 内核并重启 Neo 浏览器，GeckoView 插件文件仍会保留以便随时切回。")
+                    .setTitle("切换回 $webViewName")
+                    .setMessage("将切换为 $webViewName 内核并重启 Neo 浏览器。")
                     .setPositiveButton("立即切换并重启") { _, _ ->
                         GeckoPluginLoader.setPreferredEngine(this, EngineType.WEBVIEW)
                         GeckoPluginLoader.restartApp(this)
@@ -299,8 +345,8 @@ class SettingsActivity : AppCompatActivity() {
                     .show()
             } else if (GeckoPluginLoader.isPluginInstalled(this)) {
                 MaterialAlertDialogBuilder(this)
-                    .setTitle("切换至 GeckoView 内核")
-                    .setMessage("将启用 GeckoView 内核（原生支持 Firefox .xpi 扩展）并重启 Neo 浏览器，设置中可随时切换回 System WebView。")
+                    .setTitle("切换至 $geckoName 内核")
+                    .setMessage("将启用 $geckoName 内核并重启 Neo 浏览器。")
                     .setPositiveButton("立即切换并重启") { _, _ ->
                         GeckoPluginLoader.setPreferredEngine(this, EngineType.GECKO)
                         GeckoPluginLoader.restartApp(this)
@@ -323,10 +369,13 @@ class SettingsActivity : AppCompatActivity() {
 
         binding.btnSecondaryEngineAction.setOnClickListener {
             if (isDownloadingPlugin) return@setOnClickListener
+            val matrix = app.browserRepository.settings.value.matrixThemeEnabled
+            val geckoName = if (matrix) "Redpill" else "GeckoView"
+            val webViewName = if (matrix) "Bluepill" else "System WebView"
             if (GeckoPluginLoader.isPluginInstalled(this)) {
                 MaterialAlertDialogBuilder(this)
-                    .setTitle("卸载 GeckoView 内核插件")
-                    .setMessage("卸载后将释放插件占用的存储空间；若当前正在使用 GeckoView，会先切换回 System WebView。")
+                    .setTitle("卸载 $geckoName 内核插件")
+                    .setMessage("卸载后将释放存储空间；若当前正在使用 $geckoName，会先切换回 $webViewName。")
                     .setPositiveButton("卸载") { _, _ ->
                         if (app.activeEngineType == EngineType.GECKO) {
                             GeckoPluginLoader.setPreferredEngine(this, EngineType.WEBVIEW)
@@ -349,25 +398,28 @@ class SettingsActivity : AppCompatActivity() {
         val active = app.activeEngineType
         val installed = GeckoPluginLoader.isPluginInstalled(this)
         val pluginVer = GeckoPluginLoader.getPluginVersion(this)
+        val matrix = app.browserRepository.settings.value.matrixThemeEnabled
+        val geckoName = if (matrix) "Redpill" else "GeckoView"
+        val webViewName = if (matrix) "Bluepill" else "System WebView"
 
         binding.progressEngineDownload.visibility = View.GONE
         binding.btnSwitchEngine.isEnabled = true
 
         if (active == EngineType.GECKO) {
-            binding.tvCurrentEngine.text = "当前内核：GeckoView"
+            binding.tvCurrentEngine.text = "当前内核：$geckoName"
             binding.tvEngineStatus.text = "已启用 · v${pluginVer ?: "1.0.8"}"
-            binding.btnSwitchEngine.text = "切换回 System WebView"
+            binding.btnSwitchEngine.text = "切换回 $webViewName"
             binding.btnSecondaryEngineAction.text = "卸载插件"
         } else if (installed) {
-            binding.tvCurrentEngine.text = "当前内核：System WebView"
+            binding.tvCurrentEngine.text = "当前内核：$webViewName"
             binding.tvEngineStatus.text = "已安装 · v${pluginVer ?: "1.0.8"}"
-            binding.btnSwitchEngine.text = "切换至 GeckoView"
+            binding.btnSwitchEngine.text = "切换至 $geckoName"
             binding.btnSecondaryEngineAction.text = "卸载插件"
         } else {
-            binding.tvCurrentEngine.text = "当前内核：System WebView"
+            binding.tvCurrentEngine.text = "当前内核：$webViewName"
             val errHint = GeckoPluginLoader.injectionError?.let { " · $it" }.orEmpty()
             binding.tvEngineStatus.text = "未安装$errHint"
-            binding.btnSwitchEngine.text = "下载并安装 GeckoView"
+            binding.btnSwitchEngine.text = "下载并安装 $geckoName"
             binding.btnSecondaryEngineAction.text = "本地安装"
         }
     }
