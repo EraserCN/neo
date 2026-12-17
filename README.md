@@ -1,19 +1,31 @@
 # neo
 
-轻量、无广告、支持 Firefox 移动版扩展（`.xpi`）与多线程断点续传下载的 Android 浏览器，采用基于 Android System WebView 的轻量化架构与一加（OnePlus / ColorOS / OxygenOS）风格单手交互设计。
+轻量、无广告、支持 **System WebView ↔ GeckoView 双核心动态切换**、Firefox 移动版扩展（`.xpi`）与 AI 网页总结的 Android 浏览器，采用一加（OnePlus / ColorOS / OxygenOS）风格单手交互设计。
+
+## 核心亮点：双内核动态切换
+
+`neo` 主程序默认保持极轻量的 **Android System WebView** 内核，同时通过同签名内核插件包（`neo-gecko-engine.apk`）支持按需扩展为 **Mozilla GeckoView（140 ESR）**：
+
+- **零预装膨胀**：主包无需内置数十 MB 的原生渲染库，日常保持轻量启动与低内存占用。
+- **设置内一键下载 / 本地安装 & 双向切换**：
+  - 在 **设置 → 浏览器内核** 中可一键在线下载或本地选择 `neo-gecko-engine.apk` 安装，安装后即可重启切换至 **GeckoView**。
+  - 随时点击 **“切换回 System WebView”** 一键切回轻量内核，或按需卸载内核插件释放空间。
+- **原生级 Firefox 扩展兼容**：切换至 GeckoView 后，由 `WebExtensionController` 原生驱动 `.xpi` 扩展运行。
 
 ## 功能特性
 
-- **Android System WebView 轻量内核**：体积小、启动快，支持多标签页、无痕浏览、桌面版 UA 切换、夜间网页反色、无图省流、页内查找、网页源码查看及截图保存相册。
+- **双内核浏览体验**：支持多标签页、无痕浏览、桌面版 UA 切换、夜间网页反色、无图省流、页内查找与网页源码查看。
+- **AI 网页总结（AssPilot）**：
+  - 二级菜单集成 AI 网页总结，默认使用 `ChatGPT` 模型（支持切换 `Mind Pilot` / `Gemini` / `Perplexity` / `Claude`），流式输出并支持随时打断。
+  - 正文超过 1000 字符的网页自动在右下角弹出快捷总结按钮（5 秒无操作自动收起，可在设置中开关）。
 - **Firefox 扩展支持（`.xpi` / MV2 & MV3）**：
   - 支持导入本地 `.xpi` 安装包、系统打开 `.xpi` 关联安装，以及访问 Firefox 附加组件商店（AMO）一键安装。
-  - 实现 `browser.*` / `chrome.*` 常用 WebExtension API 桥接（`runtime` 含 `sendMessage` 与 `connect` 长连接、`storage.local/sync/managed`、`tabs`、`windows`、`scripting`、`declarativeNetRequest`、`webNavigation`、`contextMenus`、`cookies`、`alarms`、`privacy`、`i18n`）。
-  - 出厂预装官方 Firefox 版 **AdGuard 广告拦截器** 与 **网页护眼与复制解锁助手**。
+  - System WebView 模式下提供 `browser.*` / `chrome.*` API 桥接；GeckoView 模式下原生支持扩展运行。
 - **完备的多线程断点续传下载管理**：
-  - 基于 OkHttp + 协程支持 1 / 4 / 8 线程并发分片下载、暂停/继续断点续传、实时网速与剩余时间估算、前台服务通知栏进度、仅 Wi-Fi 下载限制及分类筛选。
+  - 基于 OkHttp + 协程支持 1 / 4 / 8 线程并发分片下载、暂停/继续断点续传、实时网速与剩余时间估算、前台服务通知栏进度及仅 Wi-Fi 下载限制。
 - **OnePlus 风格单手操作 UI**：
-  - 极简大留白起始页（下拉查看快捷书签与状态卡片），支持后台自动预拉取并缓存站点 Favicon；点击搜索引擎徽标快速切换搜索引擎。
-  - 无阴影底部悬浮胶囊栏，支持滚动智能隐藏、左右滑动切换标签页、上滑呼出双列标签页视图、边缘滑动后退/前进及线性马达触感反馈。
+  - 首页采用 `neo` 黑红矩阵风格矢量字标、预装搜索引擎 Favicon 与自适应双排快捷书签（其余卡片下拉可见，后台自动拉取缓存站点 Favicon）。
+  - 沉浸式状态栏、内置地址栏着色进度条、无阴影底部悬浮胶囊栏（滚动智能隐藏、左右滑切换标签页、上滑呼出双列标签页、边缘手势后退/前进、预测性返回手势）。
   - 支持 Android 8.1（API 27）及以上设备。
 
 ## 应用截图
@@ -28,7 +40,7 @@
 ## 构建说明
 
 1. 使用 Android Studio 或 Gradle 8.10.2+（JDK 17+ / Android SDK 35）打开项目。
-2. 如需打包正式签名 Release APK，在项目根目录创建 `keystore.properties`（已被 `.gitignore` 忽略）：
+2. 如需打包正式签名 Release APK（主包 `:app` 与内核插件 `:gecko-plugin` 需使用同一套签名证书），在项目根目录创建 `keystore.properties`（已被 `.gitignore` 忽略）：
    ```properties
    storeFile=/path/to/your/keystore
    storePassword=your_store_password
@@ -37,11 +49,9 @@
    ```
 3. 执行构建命令：
    ```bash
-   ./gradlew assembleDebug
-   ./gradlew assembleRelease
+   ./gradlew :app:assembleRelease :gecko-plugin:assembleRelease
    ```
 
-## 作者与许可
+## 作者
 
-- 作者：**EraserCN**
-- 开源无广告
+- **EraserCN**

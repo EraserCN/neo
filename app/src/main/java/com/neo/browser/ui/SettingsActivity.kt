@@ -1,25 +1,53 @@
 package com.neo.browser.ui
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebStorage
 import android.webkit.WebView
+import android.widget.EditText
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.FileProvider
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.neo.browser.NeoApp
 import com.neo.browser.data.SearchEngine
 import com.neo.browser.data.UserAgentPreset
 import com.neo.browser.databinding.ActivitySettingsBinding
+import com.neo.browser.engine.EngineType
+import com.neo.browser.engine.GeckoPluginLoader
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.util.concurrent.TimeUnit
 
 class SettingsActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivitySettingsBinding
+    private var isDownloadingPlugin = false
+
+    private val pluginHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    private val pickLocalApkLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            installPluginFromContentUri(uri)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -30,7 +58,10 @@ class SettingsActivity : AppCompatActivity() {
 
         binding.toolbar.setNavigationOnClickListener { finish() }
 
-        val repo = (application as NeoApp).browserRepository
+        val app = application as NeoApp
+        val repo = app.browserRepository
+
+        setupEngineControls(app)
 
         lifecycleScope.launch {
             repo.settings.collectLatest { s ->
@@ -39,6 +70,12 @@ class SettingsActivity : AppCompatActivity() {
                 binding.swAdBlock.isChecked = s.adBlockEnabled
                 binding.swEdgeSwipe.isChecked = s.edgeSwipeNavigation
                 binding.swDarkWeb.isChecked = s.forceDarkWeb
+                binding.swAiAutoPrompt.isChecked = s.aiAutoPromptEnabled
+                binding.swMatrixTheme.isChecked = s.matrixThemeEnabled
+                binding.swMatrixCrt.isChecked = s.matrixCrtEnabled
+                binding.swMatrixGlitch.isChecked = s.matrixGlitchEnabled
+                binding.swMatrixCrt.isEnabled = s.matrixThemeEnabled
+                binding.swMatrixGlitch.isEnabled = s.matrixThemeEnabled
                 binding.swWifiOnly.isChecked = s.wifiOnlyDownload
                 binding.tvThreadsValue.text = "${s.defaultDownloadThreads} 线程"
             }
@@ -79,6 +116,18 @@ class SettingsActivity : AppCompatActivity() {
         binding.swDarkWeb.setOnCheckedChangeListener { _, checked ->
             repo.updateSettings { it.copy(forceDarkWeb = checked) }
         }
+        binding.swAiAutoPrompt.setOnCheckedChangeListener { _, checked ->
+            repo.updateSettings { it.copy(aiAutoPromptEnabled = checked) }
+        }
+        binding.swMatrixTheme.setOnCheckedChangeListener { _, checked ->
+            repo.updateSettings { it.copy(matrixThemeEnabled = checked) }
+        }
+        binding.swMatrixCrt.setOnCheckedChangeListener { _, checked ->
+            repo.updateSettings { it.copy(matrixCrtEnabled = checked) }
+        }
+        binding.swMatrixGlitch.setOnCheckedChangeListener { _, checked ->
+            repo.updateSettings { it.copy(matrixGlitchEnabled = checked) }
+        }
         binding.swWifiOnly.setOnCheckedChangeListener { _, checked ->
             repo.updateSettings { it.copy(wifiOnlyDownload = checked) }
         }
@@ -101,6 +150,7 @@ class SettingsActivity : AppCompatActivity() {
                 clearCache(true)
                 destroy()
             }
+            app.geckoRuntime?.clearCache(this)
             cacheDir.deleteRecursively()
             Toast.makeText(this, "已清除网页缓存", Toast.LENGTH_SHORT).show()
         }
@@ -113,6 +163,7 @@ class SettingsActivity : AppCompatActivity() {
                     CookieManager.getInstance().removeAllCookies(null)
                     CookieManager.getInstance().flush()
                     WebStorage.getInstance().deleteAllData()
+                    app.geckoRuntime?.clearCookies(this)
                     Toast.makeText(this, "已清除全部 Cookie 和站点数据", Toast.LENGTH_SHORT).show()
                 }
                 .setNegativeButton("取消", null)
@@ -129,5 +180,219 @@ class SettingsActivity : AppCompatActivity() {
         binding.rowAbout.setOnClickListener {
             startActivity(Intent(this, AboutActivity::class.java))
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshEngineUi(application as NeoApp)
+        val unlocked = AboutActivity.isMatrixThemeUnlocked(this)
+        val vis = if (unlocked) View.VISIBLE else View.GONE
+        binding.tvMatrixThemeHeader.visibility = vis
+        binding.cardMatrixTheme.visibility = vis
+    }
+
+    private fun setupEngineControls(app: NeoApp) {
+        refreshEngineUi(app)
+        binding.btnSwitchEngine.setOnClickListener {
+            if (isDownloadingPlugin) return@setOnClickListener
+            val active = app.activeEngineType
+            if (active == EngineType.GECKO) {
+                MaterialAlertDialogBuilder(this)
+                    .setTitle("切换回 System WebView")
+                    .setMessage("将切换为轻量 System WebView 内核并重启 Neo 浏览器，GeckoView 插件文件仍会保留以便随时切回。")
+                    .setPositiveButton("立即切换并重启") { _, _ ->
+                        GeckoPluginLoader.setPreferredEngine(this, EngineType.WEBVIEW)
+                        GeckoPluginLoader.restartApp(this)
+                    }
+                    .setNegativeButton("取消", null)
+                    .show()
+            } else if (GeckoPluginLoader.isPluginInstalled(this)) {
+                MaterialAlertDialogBuilder(this)
+                    .setTitle("切换至 GeckoView 内核")
+                    .setMessage("将启用 GeckoView 内核（原生支持 Firefox .xpi 扩展）并重启 Neo 浏览器，设置中可随时切换回 System WebView。")
+                    .setPositiveButton("立即切换并重启") { _, _ ->
+                        GeckoPluginLoader.setPreferredEngine(this, EngineType.GECKO)
+                        GeckoPluginLoader.restartApp(this)
+                    }
+                    .setNegativeButton("取消", null)
+                    .show()
+            } else {
+                startDownloadAndInstallPlugin(GeckoPluginLoader.getPluginDownloadUrl(this))
+            }
+        }
+
+        binding.btnSwitchEngine.setOnLongClickListener {
+            if (!GeckoPluginLoader.isPluginInstalled(this)) {
+                showPluginUrlDialog()
+                true
+            } else {
+                false
+            }
+        }
+
+        binding.btnSecondaryEngineAction.setOnClickListener {
+            if (isDownloadingPlugin) return@setOnClickListener
+            if (GeckoPluginLoader.isPluginInstalled(this)) {
+                MaterialAlertDialogBuilder(this)
+                    .setTitle("卸载 GeckoView 内核插件")
+                    .setMessage("卸载后将释放插件占用的存储空间；若当前正在使用 GeckoView，会先切换回 System WebView。")
+                    .setPositiveButton("卸载") { _, _ ->
+                        if (app.activeEngineType == EngineType.GECKO) {
+                            GeckoPluginLoader.setPreferredEngine(this, EngineType.WEBVIEW)
+                        }
+                        val intent = Intent(Intent.ACTION_DELETE).apply {
+                            data = Uri.parse("package:${GeckoPluginLoader.PLUGIN_PACKAGE}")
+                        }
+                        startActivity(intent)
+                    }
+                    .setNegativeButton("取消", null)
+                    .show()
+            } else {
+                pickLocalApkLauncher.launch("application/vnd.android.package-archive")
+            }
+        }
+    }
+
+    private fun refreshEngineUi(app: NeoApp) {
+        if (isDownloadingPlugin) return
+        val active = app.activeEngineType
+        val installed = GeckoPluginLoader.isPluginInstalled(this)
+        val pluginVer = GeckoPluginLoader.getPluginVersion(this)
+
+        binding.progressEngineDownload.visibility = View.GONE
+        binding.btnSwitchEngine.isEnabled = true
+
+        if (active == EngineType.GECKO) {
+            binding.tvCurrentEngine.text = "当前内核：GeckoView"
+            binding.tvEngineStatus.text = "插件已启用 · v${pluginVer ?: "1.0.1"}（原生支持 Firefox 扩展）"
+            binding.btnSwitchEngine.text = "切换回 System WebView"
+            binding.btnSecondaryEngineAction.text = "卸载插件"
+        } else if (installed) {
+            binding.tvCurrentEngine.text = "当前内核：System WebView"
+            binding.tvEngineStatus.text = "GeckoView 插件已安装 · v${pluginVer ?: "1.0.1"}，可随时切换"
+            binding.btnSwitchEngine.text = "切换至 GeckoView"
+            binding.btnSecondaryEngineAction.text = "卸载插件"
+        } else {
+            binding.tvCurrentEngine.text = "当前内核：System WebView"
+            val errHint = GeckoPluginLoader.injectionError?.let { "（上次加载失败：$it）" }.orEmpty()
+            binding.tvEngineStatus.text = "GeckoView 插件未安装 · 当前轻量模式 (~5.5 MB)$errHint"
+            binding.btnSwitchEngine.text = "下载并安装 GeckoView"
+            binding.btnSecondaryEngineAction.text = "本地安装"
+        }
+    }
+
+    private fun showPluginUrlDialog() {
+        val input = EditText(this).apply {
+            setText(GeckoPluginLoader.getPluginDownloadUrl(this@SettingsActivity))
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("GeckoView 插件 APK 下载地址")
+            .setView(input)
+            .setPositiveButton("保存并下载") { _, _ ->
+                val url = input.text.toString().trim()
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    GeckoPluginLoader.setPluginDownloadUrl(this, url)
+                    startDownloadAndInstallPlugin(url)
+                } else {
+                    Toast.makeText(this, "请输入有效的 http/https 地址", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun startDownloadAndInstallPlugin(url: String) {
+        isDownloadingPlugin = true
+        binding.btnSwitchEngine.isEnabled = false
+        binding.btnSwitchEngine.text = "正在下载..."
+        binding.progressEngineDownload.visibility = View.VISIBLE
+        binding.progressEngineDownload.isIndeterminate = true
+        binding.tvEngineStatus.text = "正在连接下载 GeckoView 内核插件..."
+
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val outDir = File(cacheDir, "gecko-plugin").apply { mkdirs() }
+                val outFile = File(outDir, "neo-gecko-engine.apk")
+                val req = Request.Builder().url(url).build()
+                pluginHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        throw IllegalStateException("HTTP ${resp.code}")
+                    }
+                    val body = resp.body ?: throw IllegalStateException("空响应")
+                    val total = body.contentLength()
+                    var downloaded = 0L
+                    val buf = ByteArray(16 * 1024)
+                    body.byteStream().use { input ->
+                        outFile.outputStream().use { output ->
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read < 0) break
+                                output.write(buf, 0, read)
+                                downloaded += read
+                                if (total > 0) {
+                                    val pct = ((downloaded * 100) / total).toInt().coerceIn(0, 100)
+                                    val mbDone = String.format("%.1f", downloaded / (1024f * 1024f))
+                                    val mbTotal = String.format("%.1f", total / (1024f * 1024f))
+                                    withContext(Dispatchers.Main) {
+                                        binding.progressEngineDownload.isIndeterminate = false
+                                        binding.progressEngineDownload.progress = pct
+                                        binding.tvEngineStatus.text = "下载中：$mbDone MB / $mbTotal MB ($pct%)"
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    isDownloadingPlugin = false
+                    refreshEngineUi(application as NeoApp)
+                    launchApkInstaller(outFile)
+                }
+            } catch (t: Throwable) {
+                withContext(Dispatchers.Main) {
+                    isDownloadingPlugin = false
+                    refreshEngineUi(application as NeoApp)
+                    Toast.makeText(
+                        this@SettingsActivity,
+                        "下载失败：${t.message ?: "网络异常"}，可点击“本地安装”或长按按钮修改地址",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun installPluginFromContentUri(uri: Uri) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val outDir = File(cacheDir, "gecko-plugin").apply { mkdirs() }
+                val outFile = File(outDir, "neo-gecko-engine.apk")
+                contentResolver.openInputStream(uri)?.use { input ->
+                    outFile.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                } ?: throw IllegalStateException("无法读取所选文件")
+                withContext(Dispatchers.Main) {
+                    launchApkInstaller(outFile)
+                }
+            } catch (t: Throwable) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(this@SettingsActivity, "读取 APK 失败：${t.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun launchApkInstaller(apkFile: File) {
+        val contentUri = FileProvider.getUriForFile(
+            this,
+            "${packageName}.fileprovider",
+            apkFile
+        )
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(contentUri, "application/vnd.android.package-archive")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        startActivity(intent)
     }
 }

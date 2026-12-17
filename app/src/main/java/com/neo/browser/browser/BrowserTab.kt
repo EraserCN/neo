@@ -1,26 +1,18 @@
 package com.neo.browser.browser
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
-import android.os.Message
 import android.view.View
-import android.webkit.CookieManager
-import android.webkit.DownloadListener
-import android.webkit.JsPromptResult
-import android.webkit.JsResult
-import android.webkit.ValueCallback
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebResourceResponse
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import com.neo.browser.data.BrowserSettings
 import com.neo.browser.data.UserAgentPreset
+import com.neo.browser.engine.EngineHistoryItem
+import com.neo.browser.engine.EngineSettings
+import com.neo.browser.engine.EngineTabCallbacks
+import com.neo.browser.engine.EngineTabSurface
+import com.neo.browser.engine.EngineType
+import com.neo.browser.engine.GeckoEngineRuntime
 import com.neo.browser.extensions.ExtensionManager
-import com.neo.browser.extensions.WebExtensionBridge
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
@@ -43,13 +35,18 @@ interface TabCallbacks {
         referer: String?
     )
     fun onXpiUrlIntercepted(url: String)
-    fun onShowFileChooser(callback: ValueCallback<Array<Uri>>, params: WebChromeClient.FileChooserParams)
-    fun onShowCustomView(view: View, callback: WebChromeClient.CustomViewCallback)
+    fun onShowFileChooser(
+        acceptTypes: Array<String>,
+        allowMultiple: Boolean,
+        onResult: (Array<Uri>?) -> Unit
+    )
+    fun onShowCustomView(view: View, onExit: () -> Unit)
     fun onHideCustomView()
-    fun onJsAlert(message: String, result: JsResult)
-    fun onJsConfirm(message: String, result: JsResult)
-    fun onJsPrompt(message: String, defaultValue: String, result: JsPromptResult)
+    fun onJsAlert(message: String, onDone: () -> Unit)
+    fun onJsConfirm(message: String, onResult: (Boolean) -> Unit)
+    fun onJsPrompt(message: String, defaultValue: String, onResult: (String?) -> Unit)
     fun onBlockedAdIncrement()
+    fun onLongPressLinkOrImage(tabId: Int, url: String?, imageUrl: String?)
 }
 
 class BrowserTab(
@@ -57,6 +54,7 @@ class BrowserTab(
     val id: Int = nextTabId.getAndIncrement(),
     val isIncognito: Boolean = false,
     private val extensionManager: ExtensionManager,
+    geckoRuntime: GeckoEngineRuntime?,
     private val callbacks: TabCallbacks
 ) {
     companion object {
@@ -75,298 +73,177 @@ class BrowserTab(
         private set
     var isHome: Boolean = true
         private set
+    var isSurfaceReadyForDisplay: Boolean = false
+        private set
     var canGoBack: Boolean = false
         private set
     var canGoForward: Boolean = false
         private set
     var isDesktopUaOverride: Boolean? = null
 
-    val webView: WebView = createWebView(context)
-    private var currentSettings: BrowserSettings = BrowserSettings()
-
-    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
-    private fun createWebView(context: Context): WebView {
-        val wv = WebView(context)
-        wv.settings.apply {
-            javaScriptEnabled = true
-            domStorageEnabled = !isIncognito
-            databaseEnabled = !isIncognito
-            setSupportZoom(true)
-            builtInZoomControls = true
-            displayZoomControls = false
-            useWideViewPort = true
-            loadWithOverviewMode = true
-            allowFileAccess = false
-            allowContentAccess = true
-            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            setSupportMultipleWindows(true)
-            javaScriptCanOpenWindowsAutomatically = true
-            mediaPlaybackRequiresUserGesture = false
-        }
-
-        val bridge = WebExtensionBridge(extensionManager, bridgeToken) { js ->
-            wv.post { wv.evaluateJavascript(js, null) }
-        }
-        wv.addJavascriptInterface(bridge, "__NeoExtNative__")
-
-        wv.setDownloadListener(DownloadListener { url, userAgent, contentDisposition, mimeType, contentLength ->
-            if (isXpiUrl(url, mimeType, contentDisposition)) {
-                callbacks.onXpiUrlIntercepted(url)
-            } else {
-                callbacks.onDownloadRequested(
-                    url = url,
-                    userAgent = userAgent ?: wv.settings.userAgentString,
-                    contentDisposition = contentDisposition ?: "",
-                    mimeType = mimeType ?: "application/octet-stream",
-                    contentLength = contentLength,
-                    referer = currentUrl.takeIf { it.startsWith("http") }
-                )
-            }
-        })
-
-        wv.webChromeClient = object : WebChromeClient() {
-            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                progress = newProgress
-                callbacks.onTabProgressChanged(id, newProgress)
-            }
-
-            override fun onReceivedTitle(view: WebView?, titleText: String?) {
-                if (!titleText.isNullOrBlank() && !isHome) {
-                    title = titleText
-                    callbacks.onTabTitleChanged(id, titleText)
-                    extensionManager.notifyTabUpdated(id, currentUrl, title, "loading")
-                }
-            }
-
-            override fun onReceivedIcon(view: WebView?, icon: Bitmap?) {
-                favicon = icon
-                callbacks.onTabFaviconChanged(id, icon)
-            }
-
-            override fun onCreateWindow(
-                view: WebView?,
-                isDialog: Boolean,
-                isUserGesture: Boolean,
-                resultMsg: Message?
-            ): Boolean {
-                val hit = view?.hitTestResult
-                val href = hit?.extra
-                if (!href.isNullOrBlank() && (href.startsWith("http://") || href.startsWith("https://"))) {
-                    callbacks.onRequestNewTab(href, isIncognito)
-                    return false
-                }
-                // Fallback temporary WebView to capture target URL
-                val tempWv = WebView(context)
-                tempWv.webViewClient = object : WebViewClient() {
-                    override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
-                        val target = req?.url?.toString()
-                        if (!target.isNullOrBlank()) {
-                            callbacks.onRequestNewTab(target, isIncognito)
-                        }
-                        tempWv.destroy()
-                        return true
-                    }
-                }
-                val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-                transport.webView = tempWv
-                resultMsg.sendToTarget()
-                return true
-            }
-
-            override fun onShowFileChooser(
-                webView: WebView?,
-                filePathCallback: ValueCallback<Array<Uri>>,
-                fileChooserParams: FileChooserParams
-            ): Boolean {
-                callbacks.onShowFileChooser(filePathCallback, fileChooserParams)
-                return true
-            }
-
-            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
-                if (view != null && callback != null) {
-                    callbacks.onShowCustomView(view, callback)
-                }
-            }
-
-            override fun onHideCustomView() {
-                callbacks.onHideCustomView()
-            }
-
-            override fun onCloseWindow(window: WebView?) {
-                callbacks.onRequestCloseTab(id)
-            }
-
-            override fun onConsoleMessage(cm: android.webkit.ConsoleMessage): Boolean {
-                if (currentUrl.contains(".neo-ext.local")) {
-                    val host = try { Uri.parse(currentUrl).host.orEmpty() } catch (_: Exception) { "" }
-                    val uuid = host.removeSuffix(".neo-ext.local")
-                    val ext = extensionManager.getExtensionByUuid(uuid)
-                    if (ext != null) {
-                        val lvl = when (cm.messageLevel()) {
-                            android.webkit.ConsoleMessage.MessageLevel.ERROR -> "error"
-                            android.webkit.ConsoleMessage.MessageLevel.WARNING -> "warn"
-                            else -> "log"
-                        }
-                        extensionManager.appendLog(ext.id, lvl, "options", cm.message())
-                    }
-                }
-                return super.onConsoleMessage(cm)
-            }
-
-            override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
-                if (result != null) {
-                    callbacks.onJsAlert(message.orEmpty(), result)
-                    return true
-                }
-                return false
-            }
-
-            override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
-                if (result != null) {
-                    callbacks.onJsConfirm(message.orEmpty(), result)
-                    return true
-                }
-                return false
-            }
-
-            override fun onJsPrompt(
-                view: WebView?,
-                url: String?,
-                message: String?,
-                defaultValue: String?,
-                result: JsPromptResult?
-            ): Boolean {
-                if (result != null) {
-                    callbacks.onJsPrompt(message.orEmpty(), defaultValue.orEmpty(), result)
-                    return true
-                }
-                return false
+    private val engineCallbacks = object : EngineTabCallbacks {
+        override fun onTitleChanged(title: String) {
+            if (title.isNotBlank() && !isHome) {
+                this@BrowserTab.title = title
+                callbacks.onTabTitleChanged(id, title)
             }
         }
 
-        wv.webViewClient = object : WebViewClient() {
-            override fun shouldInterceptRequest(
-                view: WebView?,
-                request: WebResourceRequest
-            ): WebResourceResponse? {
-                val url = request.url.toString()
-
-                // 1. Extension virtual origin or moz-extension://
-                extensionManager.interceptExtensionResource(url, "options", id, bridgeToken)?.let {
-                    return it
-                }
-
-                // 1b. Proxy external fetch/XHR from open extension options/onboarding tabs with CORS
-                if (currentUrl.contains(".neo-ext.local") && !request.isForMainFrame &&
-                    (url.startsWith("http://") || url.startsWith("https://"))
-                ) {
-                    val host = request.url.host.orEmpty()
-                    if (!host.endsWith(".neo-ext.local")) {
-                        extensionManager.proxyExternalRequestWithCors(request)?.let { return it }
-                    }
-                }
-
-                // 2. Extension DNR rules
-                val dnrRule = extensionManager.evaluateNetworkRequest(url)
-                if (dnrRule != null && dnrRule.actionType == "block") {
-                    callbacks.onBlockedAdIncrement()
-                    return AdBlocker.emptyResponse()
-                }
-
-                // 3. Built-in AdBlocker (subresources, avoid blocking main document directly)
-                if (currentSettings.adBlockEnabled && !request.isForMainFrame && AdBlocker.isAdUrl(url)) {
-                    callbacks.onBlockedAdIncrement()
-                    return AdBlocker.emptyResponse()
-                }
-
-                return super.shouldInterceptRequest(view, request)
+        override fun onUrlChanged(url: String) {
+            if (url == HOME_URL) {
+                goHome()
+                return
             }
+            isHome = false
+            currentUrl = url
+            callbacks.onTabUrlChanged(id, url)
+        }
 
-            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest): Boolean {
-                val url = request.url.toString()
-                if (url == HOME_URL) {
-                    goHome()
-                    return true
-                }
-                if (isXpiUrl(url, null, null)) {
-                    callbacks.onXpiUrlIntercepted(url)
-                    return true
-                }
-                if (url.startsWith("moz-extension://")) {
-                    val uri = Uri.parse(url)
-                    val uuid = uri.host.orEmpty()
-                    val ext = extensionManager.getExtensionByUuid(uuid)
-                    if (ext != null) {
-                        val path = (uri.encodedPath?.trimStart('/') ?: "") +
-                            (uri.encodedQuery?.let { "?$it" } ?: "")
-                        view?.loadUrl(ext.resolveVirtualUrl(path))
-                        return true
+        override fun onProgressChanged(progress: Int) {
+            this@BrowserTab.progress = progress
+            callbacks.onTabProgressChanged(id, progress)
+        }
+
+        override fun onFaviconChanged(icon: Bitmap?) {
+            favicon = icon
+            callbacks.onTabFaviconChanged(id, icon)
+        }
+
+        override fun onPageStarted(url: String) {
+            isHome = false
+            currentUrl = url
+            callbacks.onTabPageStarted(id, url)
+        }
+
+        override fun onPageCommitVisible(url: String) {
+            if (!isHome) {
+                surfaceView.postDelayed({
+                    if (!isHome) {
+                        isSurfaceReadyForDisplay = true
+                        surfaceView.visibility = View.VISIBLE
                     }
-                }
-                if (url.startsWith("http://") || url.startsWith("https://") ||
-                    url.startsWith("about:") || url.startsWith("data:") || url.startsWith("javascript:")
-                ) {
-                    return false
-                }
-                // Ignore intent:// / custom app schemes safely unless user wants external app
-                if (url.startsWith("intent://") || url.startsWith("baiduboxapp://") || url.startsWith("zhihu://") || url.startsWith("bilibili://")) {
-                    return true
-                }
-                return true
-            }
-
-            override fun onPageStarted(view: WebView?, url: String?, faviconBmp: Bitmap?) {
-                super.onPageStarted(view, url, faviconBmp)
-                if (url != null && url != "about:blank") {
-                    isHome = false
-                    currentUrl = url
-                    canGoBack = wv.canGoBack()
-                    canGoForward = wv.canGoForward()
-                    callbacks.onTabPageStarted(id, url)
-                    callbacks.onTabUrlChanged(id, url)
-                    extensionManager.notifyTabUpdated(id, url, title, "loading")
-                    extensionManager.injectContentScripts(wv, id, url, "document_start", bridgeToken)
-                }
-            }
-
-            override fun onPageFinished(view: WebView?, url: String?) {
-                super.onPageFinished(view, url)
-                if (url != null && url != "about:blank") {
-                    isHome = false
-                    currentUrl = url
-                    canGoBack = wv.canGoBack()
-                    canGoForward = wv.canGoForward()
-                    val pageTitle = view?.title?.takeIf { it.isNotBlank() } ?: url
-                    title = pageTitle
-                    if (currentSettings.forceDarkWeb) {
-                        applyForceDarkCss(wv)
-                    }
-                    extensionManager.injectContentScripts(wv, id, url, "document_end", bridgeToken)
-                    extensionManager.notifyTabUpdated(id, url, title, "complete")
-                    callbacks.onTabPageFinished(id, url)
-                }
+                }, 120L)
             }
         }
 
-        return wv
+        override fun onPageFinished(url: String) {
+            isHome = false
+            isSurfaceReadyForDisplay = true
+            surfaceView.visibility = View.VISIBLE
+            currentUrl = url
+            callbacks.onTabPageFinished(id, url)
+        }
+
+        override fun onRequestNewTab(url: String, incognito: Boolean) {
+            callbacks.onRequestNewTab(url, incognito)
+        }
+
+        override fun onRequestCloseTab() {
+            callbacks.onRequestCloseTab(id)
+        }
+
+        override fun onDownloadRequested(
+            url: String,
+            userAgent: String,
+            contentDisposition: String,
+            mimeType: String,
+            contentLength: Long,
+            referer: String?
+        ) {
+            callbacks.onDownloadRequested(url, userAgent, contentDisposition, mimeType, contentLength, referer)
+        }
+
+        override fun onXpiUrlIntercepted(url: String) {
+            callbacks.onXpiUrlIntercepted(url)
+        }
+
+        override fun onShowFileChooser(
+            acceptTypes: Array<String>,
+            allowMultiple: Boolean,
+            onResult: (Array<Uri>?) -> Unit
+        ) {
+            callbacks.onShowFileChooser(acceptTypes, allowMultiple, onResult)
+        }
+
+        override fun onShowCustomView(view: View, onExit: () -> Unit) {
+            callbacks.onShowCustomView(view, onExit)
+        }
+
+        override fun onHideCustomView() {
+            callbacks.onHideCustomView()
+        }
+
+        override fun onJsAlert(message: String, onDone: () -> Unit) {
+            callbacks.onJsAlert(message, onDone)
+        }
+
+        override fun onJsConfirm(message: String, onResult: (Boolean) -> Unit) {
+            callbacks.onJsConfirm(message, onResult)
+        }
+
+        override fun onJsPrompt(message: String, defaultValue: String, onResult: (String?) -> Unit) {
+            callbacks.onJsPrompt(message, defaultValue, onResult)
+        }
+
+        override fun onBlockedAdIncrement() {
+            callbacks.onBlockedAdIncrement()
+        }
+
+        override fun onLongPressLinkOrImage(url: String?, imageUrl: String?) {
+            callbacks.onLongPressLinkOrImage(id, url, imageUrl)
+        }
+
+        override fun onHistoryStateChanged(canGoBack: Boolean, canGoForward: Boolean) {
+            this@BrowserTab.canGoBack = canGoBack
+            this@BrowserTab.canGoForward = canGoForward
+        }
     }
 
+    val surface: EngineTabSurface = if (geckoRuntime != null) {
+        geckoRuntime.createTabSurface(context, isIncognito, engineCallbacks)
+    } else {
+        WebViewTabSurface(
+            context = context,
+            tabId = id,
+            bridgeToken = bridgeToken,
+            isIncognito = isIncognito,
+            extensionManager = extensionManager,
+            callbacks = engineCallbacks
+        )
+    }
+
+    val surfaceView: View
+        get() = surface.view
+
+    val engineType: EngineType
+        get() = surface.engineType
+
     fun applySettings(settings: BrowserSettings) {
-        currentSettings = settings
-        val s = webView.settings
-        s.javaScriptEnabled = settings.javaScriptEnabled
-        s.loadsImagesAutomatically = !settings.blockImages
-        s.blockNetworkImage = settings.blockImages
-        s.textZoom = settings.textZoomPercent
         val effectivePreset = when (isDesktopUaOverride) {
             true -> UserAgentPreset.DESKTOP
             false -> UserAgentPreset.ANDROID
             null -> UserAgentPreset.fromId(settings.userAgentPresetId)
         }
-        s.userAgentString = effectivePreset.userAgent
-        if (isIncognito) {
-            CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false)
+        surface.applySettings(
+            EngineSettings(
+                userAgent = effectivePreset.userAgent,
+                javaScriptEnabled = settings.javaScriptEnabled,
+                blockImages = settings.blockImages,
+                textZoomPercent = settings.textZoomPercent,
+                forceDarkWeb = settings.forceDarkWeb,
+                adBlockEnabled = settings.adBlockEnabled,
+                isIncognito = isIncognito
+            )
+        )
+    }
+
+    fun effectiveUserAgent(settings: BrowserSettings): String {
+        val effectivePreset = when (isDesktopUaOverride) {
+            true -> UserAgentPreset.DESKTOP
+            false -> UserAgentPreset.ANDROID
+            null -> UserAgentPreset.fromId(settings.userAgentPresetId)
         }
+        return effectivePreset.userAgent ?: android.webkit.WebSettings.getDefaultUserAgent(surfaceView.context)
     }
 
     fun loadUrl(url: String) {
@@ -374,26 +251,41 @@ class BrowserTab(
             goHome()
             return
         }
+        val wasHomeOrDifferent = isHome || currentUrl != url
         isHome = false
         currentUrl = url
-        webView.visibility = View.VISIBLE
-        webView.loadUrl(url)
+        if (wasHomeOrDifferent) {
+            isSurfaceReadyForDisplay = false
+            surfaceView.visibility = View.INVISIBLE
+        } else {
+            isSurfaceReadyForDisplay = true
+            surfaceView.visibility = View.VISIBLE
+        }
+        surface.loadUrl(url)
     }
 
     fun goHome() {
         isHome = true
+        isSurfaceReadyForDisplay = false
+        surfaceView.visibility = View.GONE
+        surface.stopLoading()
+        surface.evaluateJavascript(
+            "try{if(document.documentElement)document.documentElement.innerHTML='';}catch(e){}",
+            null
+        )
         currentUrl = HOME_URL
         title = if (isIncognito) "无痕首页" else "主页"
         progress = 100
-        canGoBack = webView.canGoBack() && webView.url != null && webView.url != "about:blank"
-        canGoForward = webView.canGoForward()
+        val rawUrl = surface.getUrl()
+        canGoBack = surface.canGoBack() && rawUrl != null && rawUrl != "about:blank"
+        canGoForward = surface.canGoForward()
         callbacks.onTabUrlChanged(id, HOME_URL)
         callbacks.onTabTitleChanged(id, title)
     }
 
     fun goBack(): Boolean {
-        if (!isHome && webView.canGoBack()) {
-            webView.goBack()
+        if (!isHome && surface.canGoBack()) {
+            surface.goBack()
             return true
         }
         if (!isHome) {
@@ -404,16 +296,17 @@ class BrowserTab(
     }
 
     fun goForward(): Boolean {
-        if (isHome && webView.url != null && webView.url != "about:blank") {
+        val rawUrl = surface.getUrl()
+        if (isHome && rawUrl != null && rawUrl != "about:blank") {
             isHome = false
-            currentUrl = webView.url ?: HOME_URL
-            title = webView.title ?: currentUrl
+            currentUrl = rawUrl
+            title = surface.getTitle()?.takeIf { it.isNotBlank() } ?: currentUrl
             callbacks.onTabUrlChanged(id, currentUrl)
             callbacks.onTabTitleChanged(id, title)
             return true
         }
-        if (webView.canGoForward()) {
-            webView.goForward()
+        if (surface.canGoForward()) {
+            surface.goForward()
             return true
         }
         return false
@@ -421,50 +314,44 @@ class BrowserTab(
 
     fun reload() {
         if (!isHome) {
-            webView.reload()
+            surface.reload()
         }
     }
 
     fun stopLoading() {
-        webView.stopLoading()
+        surface.stopLoading()
     }
 
-    fun evaluateScript(js: String, cb: (String?) -> Unit) {
-        webView.post {
-            webView.evaluateJavascript(js) { res -> cb(res) }
-        }
+    fun evaluateScript(js: String, cb: ((String?) -> Unit)? = null) {
+        surface.evaluateJavascript(js, cb)
     }
+
+    fun injectCss(css: String) {
+        surface.injectCss(css)
+    }
+
+    fun findAllAsync(query: String) = surface.findAllAsync(query)
+    fun findNext(forward: Boolean) = surface.findNext(forward)
+    fun clearMatches() = surface.clearMatches()
+    fun setFindListener(listener: (activeOrdinal: Int, numberOfMatches: Int) -> Unit) =
+        surface.setFindListener(listener)
+
+    fun getBackForwardHistory(): Pair<Int, List<EngineHistoryItem>> =
+        surface.getBackForwardHistory()
+
+    fun goBackOrForward(steps: Int) = surface.goBackOrForward(steps)
+
+    fun captureThumbnail(maxWidth: Int = 720): Bitmap? = surface.captureThumbnail(maxWidth)
 
     fun sendExtensionMessageToContent(extId: String, payloadJson: String) {
         val extKeyLit = JSONObject.quote("$extId:content")
         val eventLit = JSONObject.quote("runtime.onMessage")
         val dataLit = JSONObject.quote(payloadJson)
         val js = "window.__neoExtEmit && window.__neoExtEmit($extKeyLit, $eventLit, $dataLit);"
-        webView.post { webView.evaluateJavascript(js, null) }
-    }
-
-    private fun applyForceDarkCss(wv: WebView) {
-        val css = """
-            html { filter: invert(0.9) hue-rotate(180deg) !important; background: #111 !important; }
-            img, video, picture, canvas, svg, iframe { filter: invert(1) hue-rotate(180deg) !important; }
-        """.trimIndent()
-        extensionManager.injectCssIntoWebView(wv, css)
-    }
-
-    private fun isXpiUrl(url: String, mimeType: String?, contentDisposition: String?): Boolean {
-        val cleanUrl = url.substringBefore('?').lowercase()
-        if (cleanUrl.endsWith(".xpi")) return true
-        if (mimeType?.contains("xpinstall", ignoreCase = true) == true) return true
-        if (contentDisposition?.contains(".xpi", ignoreCase = true) == true) return true
-        return false
+        surface.evaluateJavascript(js, null)
     }
 
     fun destroy() {
-        try {
-            webView.stopLoading()
-            webView.removeAllViews()
-            webView.destroy()
-        } catch (_: Exception) {
-        }
+        surface.destroy()
     }
 }

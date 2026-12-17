@@ -9,6 +9,8 @@ keystore.properties
 .DS_Store
 /build/
 app/build/
+engine-api/build/
+gecko-plugin/build/
 captures/
 .externalNativeBuild/
 .cxx/

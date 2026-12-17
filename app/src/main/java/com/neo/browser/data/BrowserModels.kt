@@ -84,5 +84,9 @@ data class BrowserSettings(
     val defaultDownloadThreads: Int = 4,
     val homepageShowSpeedDial: Boolean = true,
     val restoreTabsOnStart: Boolean = true,
-    val javaScriptEnabled: Boolean = true
+    val javaScriptEnabled: Boolean = true,
+    val aiAutoPromptEnabled: Boolean = true,
+    val matrixThemeEnabled: Boolean = false,
+    val matrixCrtEnabled: Boolean = true,
+    val matrixGlitchEnabled: Boolean = true
 )

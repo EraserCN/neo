@@ -65,54 +65,56 @@
                         android:visibility="gone" />
                 </LinearLayout>
 
-                <!-- Centered Brand Hero with Generous Whitespace -->
+                <!-- Centered Brand Hero -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="88dp"
+                    android:layout_marginTop="20dp"
                     android:gravity="center_horizontal"
                     android:orientation="vertical">
 
                     <ImageView
-                        android:layout_width="76dp"
-                        android:layout_height="76dp"
+                        android:layout_width="60dp"
+                        android:layout_height="60dp"
                         android:src="@drawable/ic_neo_brand" />
 
-                    <TextView
-                        android:id="@+id/tvBrandTitle"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:letterSpacing="0.06"
-                        android:text="neo"
-                        android:textColor="@color/neo_on_surface"
-                        android:textSize="24sp"
-                        android:textStyle="bold" />
+                    <ImageView
+                        android:id="@+id/ivBrandTitle"
+                        android:layout_width="92dp"
+                        android:layout_height="38dp"
+                        android:layout_marginTop="8dp"
+                        android:contentDescription="neo"
+                        android:scaleType="fitCenter"
+                        android:src="@drawable/ic_neo_matrix_text" />
                 </LinearLayout>
+
+                <!-- Spacer 1: neo -> 留白 -> 搜索栏 -->
+                <View
+                    android:id="@+id/homeTopSpacer"
+                    android:layout_width="match_parent"
+                    android:layout_height="20dp" />
 
                 <!-- Floating Search Capsule -->
                 <LinearLayout
                     android:id="@+id/startSearchBox"
                     android:layout_width="match_parent"
-                    android:layout_height="54dp"
-                    android:layout_marginTop="34dp"
+                    android:layout_height="50dp"
+                    android:layout_marginTop="0dp"
                     android:background="@drawable/bg_capsule_dock"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
                     android:paddingHorizontal="14dp">
 
-                    <TextView
-                        android:id="@+id/tvStartEngineBadge"
-                        android:layout_width="32dp"
-                        android:layout_height="32dp"
-                        android:background="@drawable/bg_badge"
+                    <ImageView
+                        android:id="@+id/ivStartEngineIcon"
+                        android:layout_width="28dp"
+                        android:layout_height="28dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
                         android:clickable="true"
+                        android:contentDescription="切换搜索引擎"
                         android:focusable="true"
-                        android:gravity="center"
-                        android:text="必"
-                        android:textColor="@color/neo_on_primary"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
+                        android:padding="2dp"
+                        android:src="@drawable/ic_engine_bing" />
 
                     <TextView
                         android:layout_width="0dp"
@@ -130,16 +132,16 @@
                         app:tint="@color/neo_primary" />
                 </LinearLayout>
 
-                <!-- Generous Whitespace so Speed Dial & Cards appear on slight scroll -->
+                <!-- 2-Row Speed Dial Bookmarks (Always visible by default at any DPI) -->
                 <LinearLayout
                     android:id="@+id/cardSpeedDial"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="160dp"
+                    android:layout_marginTop="16dp"
                     android:background="@drawable/bg_card"
                     android:orientation="vertical"
                     android:paddingHorizontal="8dp"
-                    android:paddingVertical="12dp">
+                    android:paddingVertical="10dp">
 
                     <androidx.recyclerview.widget.RecyclerView
                         android:id="@+id/rvSpeedDial"
@@ -147,6 +149,12 @@
                         android:layout_height="wrap_content"
                         android:nestedScrollingEnabled="false" />
                 </LinearLayout>
+
+                <!-- Spacer adjusted dynamically so 2-row bookmarks fill the fold and rest stays below -->
+                <View
+                    android:id="@+id/homeFoldSpacer"
+                    android:layout_width="match_parent"
+                    android:layout_height="24dp" />
 
                 <!-- OnePlus Shelf Bento Widget Cards -->
                 <LinearLayout
@@ -326,17 +334,6 @@
             </LinearLayout>
         </androidx.core.widget.NestedScrollView>
 
-        <!-- Page Loading Progress (OnePlus Red Slim Bar) -->
-        <ProgressBar
-            android:id="@+id/progressBar"
-            style="?android:attr/progressBarStyleHorizontal"
-            android:layout_width="match_parent"
-            android:layout_height="2.5dp"
-            android:max="100"
-            android:progressDrawable="@android:drawable/progress_horizontal"
-            android:progressTint="@color/neo_primary"
-            android:visibility="gone" />
-
         <!-- Find In Page Bar -->
         <LinearLayout
             android:id="@+id/findInPageBar"
@@ -362,6 +359,8 @@
                 android:imeOptions="actionSearch"
                 android:inputType="text"
                 android:singleLine="true"
+                android:textColor="@color/neo_on_surface"
+                android:textColorHint="@color/neo_on_surface_muted"
                 android:textSize="14sp" />
 
             <TextView
@@ -467,6 +466,39 @@
                 android:src="@drawable/ic_close" />
         </LinearLayout>
 
+        <!-- Floating AI Summary Prompt Button (Bottom-Right for >1000-char pages) -->
+        <LinearLayout
+            android:id="@+id/btnAiFloatingPrompt"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:layout_gravity="bottom|end"
+            android:layout_marginEnd="14dp"
+            android:layout_marginBottom="14dp"
+            android:background="@drawable/bg_capsule_dock"
+            android:clickable="true"
+            android:elevation="8dp"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="14dp"
+            android:visibility="gone">
+
+            <ImageView
+                android:layout_width="18dp"
+                android:layout_height="18dp"
+                android:src="@drawable/ic_ai_sparkle" />
+
+            <TextView
+                android:id="@+id/tvAiFloatingLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="6dp"
+                android:text="AI 总结"
+                android:textColor="@color/neo_on_surface"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
         <!-- OnePlus Edge Swipe Visual Feedback Pill -->
         <TextView
             android:id="@+id/tvEdgeSwipeHint"
@@ -522,57 +554,62 @@
                 android:contentDescription="主页"
                 android:src="@drawable/ic_home" />
 
-            <!-- Inner Omnibox Address Pill -->
-            <LinearLayout
+            <!-- Inner Omnibox Address Pill with Internal Progress Tint -->
+            <FrameLayout
                 android:id="@+id/addressBarPill"
                 android:layout_width="0dp"
                 android:layout_height="40dp"
                 android:layout_marginHorizontal="4dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_pill"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingStart="12dp"
-                android:paddingEnd="6dp">
+                android:clipToOutline="true">
 
-                <ImageView
-                    android:id="@+id/ivSecurity"
-                    android:layout_width="15dp"
-                    android:layout_height="15dp"
-                    android:src="@drawable/ic_search"
-                    app:tint="@color/neo_on_surface_muted" />
+                <View
+                    android:id="@+id/viewAddressProgress"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="#26EB0028"
+                    android:pivotX="0"
+                    android:scaleX="0"
+                    android:visibility="gone" />
 
-                <TextView
-                    android:id="@+id/tvAddressTitle"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_marginHorizontal="8dp"
-                    android:layout_weight="1"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="搜索或输入网址"
-                    android:textColor="@color/neo_on_surface"
-                    android:textSize="14sp" />
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="6dp">
 
-                <ImageButton
-                    android:id="@+id/btnExtQuick"
-                    android:layout_width="28dp"
-                    android:layout_height="28dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="扩展"
-                    android:padding="4dp"
-                    android:src="@drawable/ic_extension"
-                    app:tint="@color/neo_primary" />
+                    <ImageView
+                        android:id="@+id/ivSecurity"
+                        android:layout_width="15dp"
+                        android:layout_height="15dp"
+                        android:src="@drawable/ic_search"
+                        app:tint="@color/neo_on_surface_muted" />
 
-                <ImageButton
-                    android:id="@+id/btnRefreshStop"
-                    android:layout_width="28dp"
-                    android:layout_height="28dp"
-                    android:background="?attr/selectableItemBackgroundBorderless"
-                    android:contentDescription="刷新"
-                    android:padding="4dp"
-                    android:src="@drawable/ic_refresh" />
-            </LinearLayout>
+                    <TextView
+                        android:id="@+id/tvAddressTitle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginHorizontal="8dp"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:maxLines="1"
+                        android:text="搜索或输入网址"
+                        android:textColor="@color/neo_on_surface"
+                        android:textSize="14sp" />
+
+                    <ImageButton
+                        android:id="@+id/btnRefreshStop"
+                        android:layout_width="28dp"
+                        android:layout_height="28dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="刷新"
+                        android:padding="4dp"
+                        android:src="@drawable/ic_refresh" />
+                </LinearLayout>
+            </FrameLayout>
 
             <!-- Tab Count Pill Button -->
             <FrameLayout
@@ -767,12 +804,192 @@
         </LinearLayout>
     </LinearLayout>
 
+    <!-- Apple Intelligence Siri-Style AI Summary Overlay -->
+    <FrameLayout
+        android:id="@+id/aiSummaryOverlay"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:background="#24000000"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent">
+
+        <FrameLayout
+            android:id="@+id/aiSummaryCardContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:layout_marginHorizontal="10dp"
+            android:layout_marginBottom="16dp"
+            android:clickable="true"
+            android:focusable="true">
+
+            <!-- Translucent Card -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_margin="8dp"
+                android:background="@drawable/bg_capsule_dock"
+                android:orientation="vertical"
+                android:paddingHorizontal="18dp"
+                android:paddingTop="14dp"
+                android:paddingBottom="16dp">
+
+                <!-- Header: Sparkle + Title + Model Pill + Cookie + Close -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <ImageView
+                        android:layout_width="22dp"
+                        android:layout_height="22dp"
+                        android:src="@drawable/ic_ai_sparkle" />
+
+                    <TextView
+                        android:id="@+id/tvAiTitle"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp"
+                        android:layout_weight="1"
+                        android:text="AI 网页总结"
+                        android:textColor="@color/neo_on_surface"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/btnAiModelChip"
+                        android:layout_width="wrap_content"
+                        android:layout_height="28dp"
+                        android:background="@drawable/bg_pill"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:paddingHorizontal="10dp"
+                        android:text="ChatGPT ▾"
+                        android:textColor="@color/neo_primary"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <ImageButton
+                        android:id="@+id/btnAiCookie"
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
+                        android:layout_marginStart="4dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="配置 Cookie"
+                        android:padding="6dp"
+                        android:src="@drawable/ic_lock"
+                        app:tint="@color/neo_on_surface_muted" />
+
+                    <ImageButton
+                        android:id="@+id/btnAiClose"
+                        android:layout_width="32dp"
+                        android:layout_height="32dp"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:contentDescription="关闭"
+                        android:padding="6dp"
+                        android:src="@drawable/ic_close" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/tvAiStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="正在提取网页正文..."
+                    android:textColor="@color/neo_on_surface_muted"
+                    android:textSize="11sp" />
+
+                <!-- Streaming Summary Body (Starts compact in lower half, expands upward when long) -->
+                <ScrollView
+                    android:id="@+id/svAiOutput"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:minHeight="68dp"
+                    android:overScrollMode="ifContentScrolls">
+
+                    <TextView
+                        android:id="@+id/tvAiOutput"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:lineSpacingMultiplier="1.35"
+                        android:textColor="@color/neo_on_surface"
+                        android:textIsSelectable="true"
+                        android:textSize="14sp" />
+                </ScrollView>
+
+                <!-- Bottom Action Bar: Interrupt / Copy / Retry -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:gravity="end|center_vertical"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnAiCopy"
+                        style="@style/Widget.Material3.Button.OutlinedButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="14dp"
+                        android:text="复制"
+                        android:textSize="12sp"
+                        android:visibility="gone" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/btnAiStopOrRetry"
+                        style="@style/Widget.Material3.Button"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:layout_marginStart="8dp"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:minWidth="0dp"
+                        android:paddingHorizontal="16dp"
+                        android:text="停止总结"
+                        android:textSize="12sp" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Luminous Apple Intelligence Gradient Aura -->
+            <com.neo.browser.ui.AppleIntelligenceGlowView
+                android:id="@+id/aiGlowView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clickable="false"
+                android:focusable="false" />
+        </FrameLayout>
+    </FrameLayout>
+
     <!-- Fullscreen HTML5 Video Container -->
     <FrameLayout
         android:id="@+id/fullscreenContainer"
         android:layout_width="0dp"
         android:layout_height="0dp"
         android:background="#000000"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <!-- Retro-Futuristic Matrix CRT + Glitch Art Overlay (Non-interactive) -->
+    <com.neo.browser.ui.MatrixCrtOverlayView
+        android:id="@+id/matrixCrtOverlay"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:clickable="false"
+        android:focusable="false"
         android:visibility="gone"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"

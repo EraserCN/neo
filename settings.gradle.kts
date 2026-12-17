@@ -10,7 +10,10 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven {
+            url = uri("https://maven.mozilla.org/maven2/")
+        }
     }
 }
 rootProject.name = "NeoBrowser"
-include(":app")
+include(":app", ":engine-api", ":gecko-plugin")

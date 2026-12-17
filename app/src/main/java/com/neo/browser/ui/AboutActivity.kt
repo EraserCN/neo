@@ -1,8 +1,9 @@
 package com.neo.browser.ui
 
+import android.content.Context
 import android.os.Build
 import android.os.Bundle
-import android.webkit.WebView
+import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import com.neo.browser.BuildConfig
@@ -10,7 +11,24 @@ import com.neo.browser.databinding.ActivityAboutBinding
 
 class AboutActivity : AppCompatActivity() {
 
+    companion object {
+        private const val PREFS_NAME = "neo_easter_egg"
+        private const val KEY_MATRIX_UNLOCKED = "matrix_theme_unlocked"
+
+        fun isMatrixThemeUnlocked(context: Context): Boolean =
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(KEY_MATRIX_UNLOCKED, false)
+
+        fun setMatrixThemeUnlocked(context: Context, unlocked: Boolean) {
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putBoolean(KEY_MATRIX_UNLOCKED, unlocked)
+                .apply()
+        }
+    }
+
     private lateinit var binding: ActivityAboutBinding
+    private var logoTapCount = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -22,15 +40,23 @@ class AboutActivity : AppCompatActivity() {
         binding.toolbar.setNavigationOnClickListener { finish() }
 
         val pInfo = packageManager.getPackageInfo(packageName, 0)
-        val verName = pInfo.versionName ?: "1.0.0"
-        binding.tvAboutVersion.text = "v$verName · 开源无广告"
-        binding.tvPackageName.text = packageName
+        val verName = pInfo.versionName ?: "1.0.2"
+        binding.tvAboutVersion.text = "v$verName"
         binding.tvBuildTime.text = BuildConfig.BUILD_TIME
         binding.tvBuildEnv.text = "${BuildConfig.BUILD_ENV} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
 
-        val wvPkg = WebView.getCurrentWebViewPackage()
-        if (wvPkg != null) {
-            binding.tvWebViewVersion.text = "WebView ${wvPkg.versionName}"
+        binding.ivAboutLogo.setOnClickListener {
+            HapticHelper.tick(it)
+            if (isMatrixThemeUnlocked(this)) {
+                Toast.makeText(this, "黑客帝国主题已解锁，可在设置中开启", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            logoTapCount++
+            if (logoTapCount >= 5) {
+                setMatrixThemeUnlocked(this, true)
+                HapticHelper.confirm(it)
+                Toast.makeText(this, "已解锁隐藏主题：黑客帝国", Toast.LENGTH_LONG).show()
+            }
         }
     }
 }
