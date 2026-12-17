@@ -43,6 +43,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.bottomsheet.BottomSheetDialog
@@ -73,6 +74,7 @@ import com.neo.browser.extensions.BrowserTabHost
 import com.neo.browser.extensions.ExtensionSource
 import com.neo.browser.extensions.InstalledExtension
 import com.neo.browser.extensions.TabSnapshot
+import com.neo.browser.update.OtaUpdateManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -168,6 +170,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         if (tabs.isEmpty()) {
             openNewTab(BrowserTab.HOME_URL, incognito = false, switchTo = true)
         }
+        OtaUpdateManager.scheduleSilentStartupCheck(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -315,20 +318,12 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             }
         }
 
-        binding.btnBack.setOnClickListener {
-            HapticHelper.tick(it)
-            currentTab()?.goBack()
-        }
-        binding.btnBack.setOnLongClickListener {
-            HapticHelper.confirm(it)
-            showTabHistoryDialog()
-            true
-        }
+        binding.bottomBarDock.background = LiquidGlassDrawable(this, cornerDp = 28f, isInnerPill = false, isMatrixTheme = false)
+        binding.addressBarPill.background = LiquidGlassDrawable(this, cornerDp = 26f, isInnerPill = true, isMatrixTheme = false)
 
-        binding.btnHome.setOnClickListener {
+        binding.btnQuickNewTab.setOnClickListener {
             HapticHelper.tick(it)
-            currentTab()?.goHome()
-            syncUiToActiveTab()
+            openNewTab(BrowserTab.HOME_URL, incognito = false, switchTo = true)
         }
 
         binding.btnRefreshStop.setOnClickListener {
@@ -1001,9 +996,21 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         MatrixThemeManager.applyCardColors(binding.cardQuickAccessRow, enabled, R.drawable.bg_card, cornerDp = 20f)
         MatrixThemeManager.applyReadableContrastTree(binding.cardQuickAccessRow, enabled)
 
-        // Bottom dock & address bar
-        MatrixThemeManager.applyCardColors(binding.bottomBarDock, enabled, R.drawable.bg_capsule_dock, cornerDp = 28f, strokeColor = MatrixThemeManager.BORDER_CYAN)
-        MatrixThemeManager.applyCardColors(binding.addressBarPill, enabled, R.drawable.bg_pill, cornerDp = 20f, fillColor = MatrixThemeManager.BG_PILL, strokeColor = MatrixThemeManager.BORDER_CYAN)
+        // Bottom dock & address bar (Liquid Glass + Matrix Theme adaptation)
+        binding.bottomBarDock.backgroundTintList = null
+        binding.bottomBarDock.background = LiquidGlassDrawable(
+            this,
+            cornerDp = 28f,
+            isInnerPill = false,
+            isMatrixTheme = enabled
+        )
+        binding.addressBarPill.backgroundTintList = null
+        binding.addressBarPill.background = LiquidGlassDrawable(
+            this,
+            cornerDp = 26f,
+            isInnerPill = true,
+            isMatrixTheme = enabled
+        )
         binding.tvAddressTitle.setTextColor(if (enabled) MatrixThemeManager.TEXT_PRIMARY else onSurface)
         binding.ivSecurity.imageTintList = android.content.res.ColorStateList.valueOf(
             if (enabled) MatrixThemeManager.TEXT_SECONDARY else onMuted
@@ -1011,8 +1018,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         val iconTint = android.content.res.ColorStateList.valueOf(
             if (enabled) MatrixThemeManager.TEXT_PRIMARY else onSurface
         )
-        binding.btnBack.imageTintList = iconTint
-        binding.btnHome.imageTintList = iconTint
+        binding.btnQuickNewTab.imageTintList = iconTint
         binding.btnRefreshStop.imageTintList = iconTint
         binding.ivMenuIcon.imageTintList = android.content.res.ColorStateList.valueOf(
             if (enabled) MatrixThemeManager.ACCENT_CYAN else onSurface
@@ -1227,7 +1233,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
         binding.tvStartIncognitoBadge.visibility = if (tab.isIncognito) View.VISIBLE else View.GONE
         binding.tvStartAdCount.text = "已拦截 $blockedAdsCount 次广告"
-        binding.btnBack.alpha = if (!tab.isHome || tab.canGoBack) 1.0f else 0.45f
+        binding.btnQuickNewTab.visibility = if (tab.isHome) View.GONE else View.VISIBLE
         updateBackCallbackState()
     }
 
@@ -1447,13 +1453,18 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 }
 
                 cb.root.setOnClickListener {
-                    HapticHelper.tick(it)
-                    switchToTab(position)
-                    dialog.dismiss()
+                    val curPos = holder.bindingAdapterPosition
+                    if (curPos != RecyclerView.NO_POSITION && curPos < tabs.size) {
+                        HapticHelper.tick(it)
+                        switchToTab(curPos)
+                        dialog.dismiss()
+                    }
                 }
                 cb.btnCloseTab.setOnClickListener {
+                    val curPos = holder.bindingAdapterPosition
+                    val targetTab = tabs.getOrNull(curPos) ?: t
                     HapticHelper.tick(it)
-                    closeTab(t.id)
+                    closeTab(targetTab.id)
                     if (tabs.isEmpty()) {
                         openNewTab(BrowserTab.HOME_URL, incognito = false, switchTo = true)
                     }
@@ -1470,6 +1481,51 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         b.rvTabs.adapter = tabAdapter
         b.btnRestoreClosedTab.visibility = if (closedTabUrls.isNotEmpty()) View.VISIBLE else View.GONE
         updateSheetListHeight()
+
+        ItemTouchHelper(object : ItemTouchHelper.SimpleCallback(
+            0,
+            ItemTouchHelper.LEFT or ItemTouchHelper.RIGHT
+        ) {
+            override fun onMove(
+                recyclerView: RecyclerView,
+                viewHolder: RecyclerView.ViewHolder,
+                target: RecyclerView.ViewHolder
+            ): Boolean = false
+
+            override fun onChildDraw(
+                c: Canvas,
+                recyclerView: RecyclerView,
+                viewHolder: RecyclerView.ViewHolder,
+                dX: Float,
+                dY: Float,
+                actionState: Int,
+                isCurrentlyActive: Boolean
+            ) {
+                val width = viewHolder.itemView.width.toFloat().coerceAtLeast(1f)
+                viewHolder.itemView.alpha = (1f - (abs(dX) / width) * 0.72f).coerceIn(0.25f, 1f)
+                super.onChildDraw(c, recyclerView, viewHolder, dX, dY, actionState, isCurrentlyActive)
+            }
+
+            override fun clearView(recyclerView: RecyclerView, viewHolder: RecyclerView.ViewHolder) {
+                super.clearView(recyclerView, viewHolder)
+                viewHolder.itemView.alpha = 1f
+            }
+
+            override fun onSwiped(viewHolder: RecyclerView.ViewHolder, direction: Int) {
+                val pos = viewHolder.bindingAdapterPosition
+                if (pos == RecyclerView.NO_POSITION || pos !in tabs.indices) {
+                    tabAdapter.notifyDataSetChanged()
+                    return
+                }
+                val targetTab = tabs[pos]
+                HapticHelper.tick(viewHolder.itemView)
+                closeTab(targetTab.id)
+                b.tvTabsHeader.text = "标签页 (${tabs.size})"
+                b.btnRestoreClosedTab.visibility = if (closedTabUrls.isNotEmpty()) View.VISIBLE else View.GONE
+                updateSheetListHeight()
+                tabAdapter.notifyDataSetChanged()
+            }
+        }).attachToRecyclerView(b.rvTabs)
 
         dialog.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
         dialog.behavior.skipCollapsed = true

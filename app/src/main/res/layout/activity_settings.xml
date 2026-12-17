@@ -504,6 +504,36 @@
                 android:paddingHorizontal="16dp">
 
                 <LinearLayout
+                    android:id="@+id/rowCheckUpdate"
+                    android:layout_width="match_parent"
+                    android:layout_height="54dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="检查更新 (OTA)"
+                        android:textColor="@color/neo_on_surface"
+                        android:textSize="15sp" />
+
+                    <TextView
+                        android:id="@+id/tvUpdateStatus"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="支持增量更新  ›"
+                        android:textColor="@color/neo_on_surface_muted"
+                        android:textSize="13sp" />
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="0.5dp"
+                    android:background="@color/neo_divider" />
+
+                <LinearLayout
                     android:id="@+id/rowChangelog"
                     android:layout_width="match_parent"
                     android:layout_height="54dp"

@@ -16,3 +16,6 @@ captures/
 .cxx/
 *.apk
 *.aab
+*.npatch
+ota-baselines/
+update-manifest.json

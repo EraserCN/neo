@@ -43,6 +43,7 @@ class BookmarksHistoryActivity : AppCompatActivity() {
         binding.toolbar.setNavigationOnClickListener { finish() }
         binding.rvItems.layoutManager = LinearLayoutManager(this)
         binding.rvItems.adapter = adapter
+        binding.swipeContentContainer.bindTabLayout(binding.tabLayout, binding.rvItems)
 
         currentTab = intent.getIntExtra("initial_tab", 0)
         binding.tabLayout.getTabAt(currentTab)?.select()

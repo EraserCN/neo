@@ -26,8 +26,17 @@ class ChangelogActivity : AppCompatActivity() {
 
     private val releaseHistory = listOf(
         ReleaseNote(
-            version = "v1.0.4",
+            version = "v1.0.5",
             tag = "当前版本",
+            items = listOf(
+                "重构底栏与液态玻璃质感：移除后退和主页按钮，在非主页显示快速新建标签页 `+` 按钮，菜单改为更紧凑的三竖点并赋予底栏液态玻璃质感",
+                "新增左右滑动手势：下载管理与书签/历史页支持左右滑动切换菜单，标签页管理支持左右滑动卡片快速关闭标签",
+                "新增 OTA 更新与增量更新支持：启动时静默检查更新并弹窗提醒，设置内支持手动检查更新，支持二进制增量补丁合并与 SHA-256 校验"
+            )
+        ),
+        ReleaseNote(
+            version = "v1.0.4",
+            tag = "功能与视觉",
             items = listOf(
                 "设置内新增「版本特性」页面，完整展示每次小版本的更新记录",
                 "AI 网页总结全量更换为 ChatGPT 图标，固定使用默认 ChatGPT 模型，移除 Cookie 设置与模型切换",

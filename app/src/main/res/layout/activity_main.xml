@@ -531,7 +531,7 @@
             android:src="@drawable/ic_close" />
     </LinearLayout>
 
-    <!-- OnePlus Floating Capsule Bottom Dock (Zero Shadow, Smart Auto-Hide) -->
+    <!-- OnePlus Floating Liquid Glass Bottom Dock (Zero Shadow, Smart Auto-Hide) -->
     <FrameLayout
         android:id="@+id/bottomBar"
         android:layout_width="0dp"
@@ -550,30 +550,15 @@
             android:background="@drawable/bg_capsule_dock"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="8dp">
-
-            <ImageButton
-                android:id="@+id/btnBack"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="后退"
-                android:src="@drawable/ic_back" />
-
-            <ImageButton
-                android:id="@+id/btnHome"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="主页"
-                android:src="@drawable/ic_home" />
+            android:paddingStart="10dp"
+            android:paddingEnd="6dp">
 
             <!-- Inner Omnibox Address Pill with Internal Progress Tint -->
             <FrameLayout
                 android:id="@+id/addressBarPill"
                 android:layout_width="0dp"
                 android:layout_height="40dp"
-                android:layout_marginHorizontal="4dp"
+                android:layout_marginEnd="4dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_pill"
                 android:clipToOutline="true">
@@ -625,18 +610,30 @@
                 </LinearLayout>
             </FrameLayout>
 
+            <!-- Quick New Tab Button (Shown when browsing a webpage) -->
+            <ImageButton
+                android:id="@+id/btnQuickNewTab"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="新建标签页"
+                android:padding="6dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_add"
+                android:visibility="gone" />
+
             <!-- Tab Count Pill Button -->
             <FrameLayout
                 android:id="@+id/btnTabs"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="标签页">
 
                 <TextView
                     android:id="@+id/tvTabCount"
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
+                    android:layout_width="21dp"
+                    android:layout_height="21dp"
                     android:layout_gravity="center"
                     android:background="@drawable/bg_pill"
                     android:gravity="center"
@@ -646,28 +643,28 @@
                     android:textStyle="bold" />
             </FrameLayout>
 
-            <!-- Menu Button + Active Download Dot -->
+            <!-- Compact Vertical Dots Menu Button + Active Download Dot -->
             <FrameLayout
                 android:id="@+id/btnMenu"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
+                android:layout_width="30dp"
+                android:layout_height="34dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="菜单">
 
                 <ImageView
                     android:id="@+id/ivMenuIcon"
-                    android:layout_width="22dp"
-                    android:layout_height="22dp"
+                    android:layout_width="18dp"
+                    android:layout_height="18dp"
                     android:layout_gravity="center"
-                    android:src="@drawable/ic_menu" />
+                    android:src="@drawable/ic_more_vert" />
 
                 <View
                     android:id="@+id/viewMenuBadge"
-                    android:layout_width="8dp"
-                    android:layout_height="8dp"
+                    android:layout_width="7dp"
+                    android:layout_height="7dp"
                     android:layout_gravity="top|end"
-                    android:layout_marginTop="7dp"
-                    android:layout_marginEnd="6dp"
+                    android:layout_marginTop="6dp"
+                    android:layout_marginEnd="3dp"
                     android:background="@drawable/bg_badge"
                     android:visibility="gone" />
             </FrameLayout>

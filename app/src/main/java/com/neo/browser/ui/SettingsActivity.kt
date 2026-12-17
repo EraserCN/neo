@@ -21,6 +21,7 @@ import com.neo.browser.data.UserAgentPreset
 import com.neo.browser.databinding.ActivitySettingsBinding
 import com.neo.browser.engine.EngineType
 import com.neo.browser.engine.GeckoPluginLoader
+import com.neo.browser.update.OtaUpdateManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -181,6 +182,13 @@ class SettingsActivity : AppCompatActivity() {
             "1.0.1"
         }
         binding.tvSettingsVersion.text = "v$verName  ›"
+
+        binding.rowCheckUpdate.setOnClickListener {
+            OtaUpdateManager.checkManually(this) { checking, summary ->
+                binding.rowCheckUpdate.isEnabled = !checking
+                binding.tvUpdateStatus.text = "$summary  ›"
+            }
+        }
 
         binding.rowChangelog.setOnClickListener {
             startActivity(Intent(this, ChangelogActivity::class.java))

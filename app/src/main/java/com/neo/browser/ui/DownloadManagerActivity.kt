@@ -66,6 +66,7 @@ class DownloadManagerActivity : AppCompatActivity() {
         binding.rvDownloads.layoutManager = LinearLayoutManager(this)
         binding.rvDownloads.itemAnimator = null
         binding.rvDownloads.adapter = adapter
+        binding.swipeContentContainer.bindTabLayout(binding.tabLayout, binding.rvDownloads)
 
         setupCategoryChips()
 
