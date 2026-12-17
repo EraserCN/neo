@@ -1,0 +1,168 @@
+package com.neo.browser.ui
+
+import android.graphics.Typeface
+import android.os.Bundle
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.activity.enableEdgeToEdge
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import com.neo.browser.NeoApp
+import com.neo.browser.R
+import com.neo.browser.databinding.ActivityChangelogBinding
+
+class ChangelogActivity : AppCompatActivity() {
+
+    private data class ReleaseNote(
+        val version: String,
+        val tag: String,
+        val items: List<String>
+    )
+
+    private lateinit var binding: ActivityChangelogBinding
+
+    private val releaseHistory = listOf(
+        ReleaseNote(
+            version = "v1.0.4",
+            tag = "当前版本",
+            items = listOf(
+                "设置内新增「版本特性」页面，完整展示每次小版本的更新记录",
+                "AI 网页总结全量更换为 ChatGPT 图标，固定使用默认 ChatGPT 模型，移除 Cookie 设置与模型切换",
+                "修复点击「页内查找」后输入框被底栏/输入法遮挡的问题，查找栏自动悬浮于底栏与键盘上方"
+            )
+        ),
+        ReleaseNote(
+            version = "v1.0.3",
+            tag = "交互与 AI 增强",
+            items = listOf(
+                "重构标签页管理弹窗：展示实时缩略图与网页标题，不再显示网址，并随标签数自动向上放大视图",
+                "新增国内外新闻/信息门户域名白名单（非首页文章默认弹出 10 秒快捷 AI 总结按钮），同步支持少图多文长页触发",
+                "重构 AI 总结弹窗布局与跑马灯约束，仅包裹弹窗本身，默认占下半屏并随文本增长向上拉伸"
+            )
+        ),
+        ReleaseNote(
+            version = "v1.0.2",
+            tag = "双内核架构",
+            items = listOf(
+                "新增 System WebView ↔ GeckoView (140 ESR) 双内核动态切换：主包轻量零预装，支持设置内一键下载/本地安装插件包并随时切回",
+                "二级菜单接入 AssPilot 流式 AI 网页总结，支持在总结过程中随时打断生成",
+                "重构首页与视觉细节：黑红风格 neo 矢量字标、预装搜索引擎 Favicon、全分辨率首屏完整展示双排书签、地址栏内置着色进度条与沉浸式状态栏",
+                "修复返回主页后再访问网页闪现旧页面画面的问题；移除网页截图与地址栏扩展入口，精简关于页"
+            )
+        ),
+        ReleaseNote(
+            version = "v1.0.1",
+            tag = "手势与版本同步",
+            items = listOf(
+                "支持 Android 预测性返回手势（Predictive Back）平滑缩放预览",
+                "统一应用内展示版本号与安装包 Release 版本号读取逻辑"
+            )
+        ),
+        ReleaseNote(
+            version = "v1.0.0",
+            tag = "首个正式版",
+            items = listOf(
+                "采用 OnePlus 风格单手交互设计、极简主页与后台自动拉取缓存书签 Favicon",
+                "基于 System WebView 实现 Firefox .xpi 扩展桥接支持，预装 AdGuard 扩展",
+                "内置 OkHttp 多线程（1/4/8 线程）断点续传下载管理器，最低适配 Android 8.1"
+            )
+        )
+    )
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        binding = ActivityChangelogBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+        EdgeToEdgeHelper.applySystemBarPadding(binding.root)
+
+        binding.toolbar.setNavigationOnClickListener { finish() }
+
+        val matrixEnabled = (application as NeoApp).browserRepository.settings.value.matrixThemeEnabled
+        val versionHeaders = populateNotes(matrixEnabled)
+        MatrixThemeManager.applySubActivityTheme(binding.root, matrixEnabled, binding.toolbar)
+        val accent = if (matrixEnabled) MatrixThemeManager.ACCENT_CYAN else ContextCompat.getColor(this, R.color.neo_primary)
+        versionHeaders.forEach { it.setTextColor(accent) }
+    }
+
+    private fun populateNotes(matrixEnabled: Boolean): List<TextView> {
+        val versionViews = mutableListOf<TextView>()
+        val d = resources.displayMetrics.density
+        val pad16 = (16 * d).toInt()
+        val gap14 = (14 * d).toInt()
+        val gap6 = (6 * d).toInt()
+        val primaryColor = if (matrixEnabled) MatrixThemeManager.ACCENT_CYAN else ContextCompat.getColor(this, R.color.neo_primary)
+        val titleColor = if (matrixEnabled) MatrixThemeManager.TEXT_PRIMARY else ContextCompat.getColor(this, R.color.neo_on_surface)
+        val mutedColor = if (matrixEnabled) MatrixThemeManager.TEXT_SECONDARY else ContextCompat.getColor(this, R.color.neo_on_surface_muted)
+        val dividerColor = if (matrixEnabled) MatrixThemeManager.DIVIDER else ContextCompat.getColor(this, R.color.neo_divider)
+
+        releaseHistory.forEachIndexed { idx, note ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(pad16, pad16, pad16, pad16)
+                background = ContextCompat.getDrawable(this@ChangelogActivity, R.drawable.bg_card)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = if (idx == 0) (6 * d).toInt() else gap14
+                }
+            }
+
+            val headerRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val tvVer = TextView(this).apply {
+                text = note.version
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(primaryColor)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            versionViews.add(tvVer)
+            val tvTag = TextView(this).apply {
+                text = note.tag
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextColor(mutedColor)
+            }
+            headerRow.addView(tvVer)
+            headerRow.addView(tvTag)
+            card.addView(headerRow)
+
+            val div = View(this).apply {
+                setBackgroundColor(dividerColor)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    (0.5f * d).toInt().coerceAtLeast(1)
+                ).apply {
+                    topMargin = (10 * d).toInt()
+                    bottomMargin = (10 * d).toInt()
+                }
+            }
+            card.addView(div)
+
+            note.items.forEachIndexed { i, bullet ->
+                val tvItem = TextView(this).apply {
+                    text = "•  $bullet"
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                    setLineSpacing(0f, 1.35f)
+                    setTextColor(titleColor)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        if (i > 0) topMargin = gap6
+                    }
+                }
+                card.addView(tvItem)
+            }
+
+            binding.changelogContainer.addView(card)
+        }
+        return versionViews
+    }
+}

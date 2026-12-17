@@ -23,15 +23,15 @@ class MatrixCrtOverlayView @JvmOverloads constructor(
     private var isGlitchBurst = false
 
     private val density = resources.displayMetrics.density
-    private val scanStep = 3.5f * density
+    private val scanStep = 3f * density
 
     private val scanlinePaint = Paint().apply {
-        color = Color.argb(34, 0, 12, 14)
-        strokeWidth = 1.2f * density
+        color = Color.argb(24, 0, 8, 10)
+        strokeWidth = 1f * density
     }
 
     private val phosphorLinePaint = Paint().apply {
-        color = Color.argb(12, 0, 255, 209)
+        color = Color.argb(9, 0, 255, 209)
         strokeWidth = 1f * density
     }
 
@@ -52,7 +52,7 @@ class MatrixCrtOverlayView @JvmOverloads constructor(
         override fun run() {
             if (!glitchEnabled || visibility != VISIBLE) return
             spawnGlitchBurst()
-            handler.postDelayed(this, Random.nextLong(2800L, 5200L))
+            handler.postDelayed(this, Random.nextLong(3200L, 6000L))
         }
     }
 
@@ -64,7 +64,7 @@ class MatrixCrtOverlayView @JvmOverloads constructor(
         isGlitchBurst = false
         slices.clear()
         if (visibility == VISIBLE && glitchEnabled) {
-            handler.postDelayed(glitchTicker, 900L)
+            handler.postDelayed(glitchTicker, 1100L)
         }
         invalidate()
     }
@@ -77,16 +77,16 @@ class MatrixCrtOverlayView @JvmOverloads constructor(
     private fun spawnGlitchBurst() {
         if (width <= 0 || height <= 0) return
         slices.clear()
-        val count = Random.nextInt(2, 5)
+        val count = Random.nextInt(2, 4)
         val palette = intArrayOf(
-            Color.argb(95, 0, 255, 209),
-            Color.argb(80, 0, 230, 130),
-            Color.argb(65, 255, 42, 133)
+            Color.argb(80, 0, 255, 209),
+            Color.argb(70, 0, 230, 140),
+            Color.argb(65, 255, 46, 99)
         )
         repeat(count) {
             val top = Random.nextFloat() * height
-            val h = (2f + Random.nextFloat() * 7f) * density
-            val offset = (Random.nextFloat() - 0.5f) * 28f * density
+            val h = (1.5f + Random.nextFloat() * 4.5f) * density
+            val offset = (Random.nextFloat() - 0.5f) * 32f * density
             slices.add(GlitchSlice(top, h, offset, palette[Random.nextInt(palette.size)]))
         }
         isGlitchBurst = true
@@ -95,7 +95,7 @@ class MatrixCrtOverlayView @JvmOverloads constructor(
             isGlitchBurst = false
             slices.clear()
             invalidate()
-        }, 125L)
+        }, 115L)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -104,12 +104,12 @@ class MatrixCrtOverlayView @JvmOverloads constructor(
             vignettePaint.shader = LinearGradient(
                 0f, 0f, 0f, h.toFloat(),
                 intArrayOf(
-                    Color.argb(50, 0, 24, 26),
+                    Color.argb(46, 0, 20, 24),
                     Color.TRANSPARENT,
                     Color.TRANSPARENT,
-                    Color.argb(60, 0, 24, 26)
+                    Color.argb(58, 0, 20, 24)
                 ),
-                floatArrayOf(0f, 0.12f, 0.88f, 1f),
+                floatArrayOf(0f, 0.10f, 0.90f, 1f),
                 Shader.TileMode.CLAMP
             )
         }

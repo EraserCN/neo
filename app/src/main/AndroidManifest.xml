@@ -77,6 +77,11 @@
             android:exported="false"
             android:label="关于" />
 
+        <activity
+            android:name=".ui.ChangelogActivity"
+            android:exported="false"
+            android:label="版本特性" />
+
         <service
             android:name=".download.DownloadService"
             android:exported="false"

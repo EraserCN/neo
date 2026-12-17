@@ -78,6 +78,11 @@ class SettingsActivity : AppCompatActivity() {
                 binding.swMatrixGlitch.isEnabled = s.matrixThemeEnabled
                 binding.swWifiOnly.isChecked = s.wifiOnlyDownload
                 binding.tvThreadsValue.text = "${s.defaultDownloadThreads} 线程"
+                MatrixThemeManager.applySubActivityTheme(
+                    binding.root,
+                    s.matrixThemeEnabled,
+                    binding.toolbar
+                )
             }
         }
 
@@ -176,6 +181,10 @@ class SettingsActivity : AppCompatActivity() {
             "1.0.1"
         }
         binding.tvSettingsVersion.text = "v$verName  ›"
+
+        binding.rowChangelog.setOnClickListener {
+            startActivity(Intent(this, ChangelogActivity::class.java))
+        }
 
         binding.rowAbout.setOnClickListener {
             startActivity(Intent(this, AboutActivity::class.java))

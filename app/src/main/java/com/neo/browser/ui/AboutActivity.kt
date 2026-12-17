@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import com.neo.browser.BuildConfig
+import com.neo.browser.NeoApp
 import com.neo.browser.databinding.ActivityAboutBinding
 
 class AboutActivity : AppCompatActivity() {
@@ -44,6 +45,12 @@ class AboutActivity : AppCompatActivity() {
         binding.tvAboutVersion.text = "v$verName"
         binding.tvBuildTime.text = BuildConfig.BUILD_TIME
         binding.tvBuildEnv.text = "${BuildConfig.BUILD_ENV} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+
+        val matrixEnabled = (application as NeoApp).browserRepository.settings.value.matrixThemeEnabled
+        MatrixThemeManager.applySubActivityTheme(binding.root, matrixEnabled, binding.toolbar)
+        if (matrixEnabled) {
+            binding.ivAboutBrandTitle.setColorFilter(MatrixThemeManager.ACCENT_CYAN)
+        }
 
         binding.ivAboutLogo.setOnClickListener {
             HapticHelper.tick(it)

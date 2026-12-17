@@ -75,6 +75,8 @@ class BrowserTab(
         private set
     var isSurfaceReadyForDisplay: Boolean = false
         private set
+    var lastThumbnail: Bitmap? = null
+        private set
     var canGoBack: Boolean = false
         private set
     var canGoForward: Boolean = false
@@ -131,6 +133,7 @@ class BrowserTab(
             isSurfaceReadyForDisplay = true
             surfaceView.visibility = View.VISIBLE
             currentUrl = url
+            surfaceView.postDelayed({ refreshThumbnail() }, 200L)
             callbacks.onTabPageFinished(id, url)
         }
 
@@ -342,6 +345,14 @@ class BrowserTab(
     fun goBackOrForward(steps: Int) = surface.goBackOrForward(steps)
 
     fun captureThumbnail(maxWidth: Int = 720): Bitmap? = surface.captureThumbnail(maxWidth)
+
+    fun refreshThumbnail(maxWidth: Int = 540) {
+        if (isHome) return
+        val bmp = surface.captureThumbnail(maxWidth)
+        if (bmp != null) {
+            lastThumbnail = bmp
+        }
+    }
 
     fun sendExtensionMessageToContent(extId: String, payloadJson: String) {
         val extKeyLit = JSONObject.quote("$extId:content")

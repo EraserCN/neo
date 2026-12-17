@@ -102,6 +102,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     private var aiSummaryJob: kotlinx.coroutines.Job? = null
     private var aiSummarySession: AiSummarizerClient.CancellableSession? = null
     private var aiPromptHideJob: kotlinx.coroutines.Job? = null
+    private var lastAiPromptCheckedKey: String? = null
     private var isAiStreaming = false
     private var isBottomBarHidden = false
     private lateinit var backCallback: OnBackPressedCallback
@@ -202,6 +203,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         EdgeToEdgeHelper.configureSystemBars(this)
         val horizPad = (12 * resources.displayMetrics.density).toInt()
         val bottomPadExtra = (8 * resources.displayMetrics.density).toInt()
+        val topPad8 = (8 * resources.displayMetrics.density).toInt()
         ViewCompat.setOnApplyWindowInsetsListener(binding.rootContainer) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val imeAndBars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
@@ -210,7 +212,13 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 bars.left + horizPad,
                 0,
                 bars.right + horizPad,
-                bars.bottom + bottomPadExtra
+                imeAndBars.bottom + bottomPadExtra
+            )
+            binding.aiSummaryOverlay.setPadding(
+                bars.left,
+                bars.top + topPad8,
+                bars.right,
+                bars.bottom
             )
             binding.searchOverlay.setPadding(imeAndBars.left, imeAndBars.top, imeAndBars.right, imeAndBars.bottom)
             insets
@@ -694,30 +702,13 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     }
 
     private fun setupAiSummaryOverlay() {
-        binding.btnAiModelChip.text = "${AiSummarizerClient.getSelectedModel(this)} ▾"
+        binding.btnAiModelChip.text = AiSummarizerClient.DEFAULT_MODEL
 
         binding.aiSummaryOverlay.setOnClickListener {
             closeAiSummaryOverlay()
         }
         binding.btnAiClose.setOnClickListener {
             closeAiSummaryOverlay()
-        }
-        binding.btnAiModelChip.setOnClickListener { anchor ->
-            val popup = android.widget.PopupMenu(this, anchor)
-            AiSummarizerClient.AVAILABLE_MODELS.forEachIndexed { idx, model ->
-                popup.menu.add(0, idx, idx, model)
-            }
-            popup.setOnMenuItemClickListener { item ->
-                val chosen = AiSummarizerClient.AVAILABLE_MODELS[item.itemId]
-                AiSummarizerClient.setSelectedModel(this, chosen)
-                binding.btnAiModelChip.text = "$chosen ▾"
-                currentTab()?.takeIf { !it.isHome }?.let { startAiPageSummary(it) }
-                true
-            }
-            popup.show()
-        }
-        binding.btnAiCookie.setOnClickListener {
-            showAiCookieDialog()
         }
         binding.btnAiCopy.setOnClickListener {
             val txt = binding.tvAiOutput.text?.toString().orEmpty()
@@ -736,34 +727,17 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         }
     }
 
-    private fun showAiCookieDialog() {
-        val input = EditText(this).apply {
-            hint = "粘贴 mindpilot-server-sg.allawnos.com Cookie"
-            setText(AiSummarizerClient.getSavedCookie(this@MainActivity))
-            maxLines = 5
-        }
-        MaterialAlertDialogBuilder(this)
-            .setTitle("MindPilot Cookie 配置")
-            .setMessage("调用 AssPilot 后端接口需要有效 Cookie。保存后将自动重试当前总结。")
-            .setView(input)
-            .setPositiveButton("保存") { _, _ ->
-                AiSummarizerClient.saveCookie(this, input.text.toString())
-                currentTab()?.takeIf { !it.isHome }?.let { startAiPageSummary(it) }
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
-
     private fun startAiPageSummary(tab: BrowserTab) {
         interruptAiSummary()
-        val model = AiSummarizerClient.getSelectedModel(this)
-        val cookie = AiSummarizerClient.getSavedCookie(this)
+        val model = AiSummarizerClient.DEFAULT_MODEL
 
+        val rootH = binding.rootContainer.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val initialScrollH = (rootH * 0.22f).toInt()
         binding.svAiOutput.layoutParams = binding.svAiOutput.layoutParams.apply {
-            height = ViewGroup.LayoutParams.WRAP_CONTENT
+            height = initialScrollH
         }
         binding.aiSummaryOverlay.visibility = View.VISIBLE
-        binding.btnAiModelChip.text = "$model ▾"
+        binding.btnAiModelChip.text = model
         binding.tvAiOutput.text = ""
         binding.btnAiCopy.visibility = View.GONE
         binding.btnAiStopOrRetry.text = "停止总结"
@@ -807,8 +781,6 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
                 val sb = StringBuilder()
                 AiSummarizerClient.summarizePage(
-                    cookie = cookie,
-                    model = model,
                     pageTitle = tab.title,
                     pageUrl = tab.currentUrl,
                     pageText = pageText,
@@ -852,13 +824,13 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     }
 
     private fun adjustAiScrollHeight() {
-        val rootH = binding.rootContainer.height
-        if (rootH <= 0) return
-        val maxScrollH = (rootH * 0.56f).toInt()
-        val contentH = binding.tvAiOutput.height
+        val rootH = binding.rootContainer.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val minScrollH = (rootH * 0.22f).toInt()
+        val maxScrollH = (rootH * 0.60f).toInt()
+        val contentH = binding.tvAiOutput.height + (16 * resources.displayMetrics.density).toInt()
+        val targetH = contentH.coerceIn(minScrollH, maxScrollH)
         val lp = binding.svAiOutput.layoutParams
-        val targetH = if (contentH > maxScrollH) maxScrollH else ViewGroup.LayoutParams.WRAP_CONTENT
-        if (lp.height != targetH) {
+        if (kotlin.math.abs(lp.height - targetH) > 10) {
             lp.height = targetH
             binding.svAiOutput.layoutParams = lp
         }
@@ -870,7 +842,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         binding.btnAiFloatingPrompt.alpha = 0f
         binding.btnAiFloatingPrompt.animate().alpha(1f).setDuration(220).start()
         aiPromptHideJob = lifecycleScope.launch {
-            kotlinx.coroutines.delay(5000L)
+            kotlinx.coroutines.delay(10_000L)
             if (binding.btnAiFloatingPrompt.visibility == View.VISIBLE) {
                 binding.btnAiFloatingPrompt.animate()
                     .alpha(0f)
@@ -993,50 +965,101 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             glitch = settings.matrixGlitchEnabled,
             visible = enabled
         )
-        if (enabled) {
-            val bgDeep = android.graphics.Color.parseColor("#031214")
-            val cardSurface = android.graphics.Color.parseColor("#082226")
-            val dockSurface = android.graphics.Color.parseColor("#071C20")
-            val pillSurface = android.graphics.Color.parseColor("#0D2F35")
-            val cyanAccent = android.graphics.Color.parseColor("#00FFD1")
-            val textPhosphor = android.graphics.Color.parseColor("#B8FFF0")
-            val textMuted = android.graphics.Color.parseColor("#63B3A6")
+        binding.matrixBgView.setThemeEnabled(enabled)
+        speedDialAdapter.setMatrixTheme(enabled)
 
-            binding.rootContainer.setBackgroundColor(bgDeep)
-            binding.startPageOverlay.setBackgroundColor(bgDeep)
-            binding.ivBrandTitle.setColorFilter(cyanAccent)
-            binding.startSearchBox.backgroundTintList = android.content.res.ColorStateList.valueOf(cardSurface)
-            binding.cardSpeedDial.backgroundTintList = android.content.res.ColorStateList.valueOf(cardSurface)
-            binding.cardStartPrivacy.backgroundTintList = android.content.res.ColorStateList.valueOf(cardSurface)
-            binding.cardStartExtensions.backgroundTintList = android.content.res.ColorStateList.valueOf(cardSurface)
-            binding.bottomBar.getChildAt(0)?.backgroundTintList = android.content.res.ColorStateList.valueOf(dockSurface)
-            binding.addressBarPill.backgroundTintList = android.content.res.ColorStateList.valueOf(pillSurface)
-            binding.tvAddressTitle.setTextColor(textPhosphor)
-            binding.tvTabCount.setTextColor(cyanAccent)
-            binding.btnAiFloatingPrompt.backgroundTintList = android.content.res.ColorStateList.valueOf(dockSurface)
-            binding.tvAiFloatingLabel.setTextColor(cyanAccent)
-            binding.viewAddressProgress.setBackgroundColor(android.graphics.Color.argb(46, 0, 255, 209))
-            binding.tvStartExtCount.setTextColor(textMuted)
-            binding.matrixCrtOverlay.triggerGlitchBurst()
+        val surface = ContextCompat.getColor(this, R.color.neo_surface)
+        val onSurface = ContextCompat.getColor(this, R.color.neo_on_surface)
+        val onMuted = ContextCompat.getColor(this, R.color.neo_on_surface_muted)
+        val primary = ContextCompat.getColor(this, R.color.neo_primary)
+
+        binding.rootContainer.setBackgroundColor(if (enabled) MatrixThemeManager.BG_CANVAS else surface)
+        binding.startPageOverlay.setBackgroundColor(
+            if (enabled) android.graphics.Color.TRANSPARENT else surface
+        )
+
+        if (enabled) {
+            binding.ivBrandTitle.setColorFilter(MatrixThemeManager.ACCENT_CYAN)
         } else {
-            val surface = androidx.core.content.ContextCompat.getColor(this, R.color.neo_surface)
-            val onSurface = androidx.core.content.ContextCompat.getColor(this, R.color.neo_on_surface)
-            val onMuted = androidx.core.content.ContextCompat.getColor(this, R.color.neo_on_surface_muted)
-            binding.rootContainer.setBackgroundColor(surface)
-            binding.startPageOverlay.setBackgroundColor(surface)
             binding.ivBrandTitle.clearColorFilter()
-            binding.startSearchBox.backgroundTintList = null
-            binding.cardSpeedDial.backgroundTintList = null
-            binding.cardStartPrivacy.backgroundTintList = null
-            binding.cardStartExtensions.backgroundTintList = null
-            binding.bottomBar.getChildAt(0)?.backgroundTintList = null
-            binding.addressBarPill.backgroundTintList = null
-            binding.tvAddressTitle.setTextColor(onSurface)
-            binding.tvTabCount.setTextColor(onSurface)
-            binding.btnAiFloatingPrompt.backgroundTintList = null
-            binding.tvAiFloatingLabel.setTextColor(onSurface)
-            binding.viewAddressProgress.setBackgroundColor(android.graphics.Color.parseColor("#26EB0028"))
-            binding.tvStartExtCount.setTextColor(onMuted)
+        }
+
+        // Apply crisp bordered HUD surfaces + high-contrast text across all containers
+        MatrixThemeManager.applyCardColors(binding.startSearchBox, enabled, R.drawable.bg_capsule_dock, cornerDp = 25f)
+        binding.tvStartSearchHint.setTextColor(if (enabled) MatrixThemeManager.TEXT_SECONDARY else onMuted)
+        binding.ivStartSearchIcon.imageTintList = android.content.res.ColorStateList.valueOf(
+            if (enabled) MatrixThemeManager.ACCENT_CYAN else primary
+        )
+
+        MatrixThemeManager.applyCardColors(binding.cardSpeedDial, enabled, R.drawable.bg_card, cornerDp = 20f)
+        MatrixThemeManager.applyCardColors(binding.cardStartPrivacy, enabled, R.drawable.bg_card, cornerDp = 20f)
+        MatrixThemeManager.applyReadableContrastTree(binding.cardStartPrivacy, enabled)
+        MatrixThemeManager.applyCardColors(binding.cardStartExtensions, enabled, R.drawable.bg_card, cornerDp = 20f)
+        MatrixThemeManager.applyReadableContrastTree(binding.cardStartExtensions, enabled)
+        binding.tvStartExtCount.setTextColor(if (enabled) MatrixThemeManager.ACCENT_CYAN else primary)
+
+        MatrixThemeManager.applyCardColors(binding.cardQuickAccessRow, enabled, R.drawable.bg_card, cornerDp = 20f)
+        MatrixThemeManager.applyReadableContrastTree(binding.cardQuickAccessRow, enabled)
+
+        // Bottom dock & address bar
+        MatrixThemeManager.applyCardColors(binding.bottomBarDock, enabled, R.drawable.bg_capsule_dock, cornerDp = 28f, strokeColor = MatrixThemeManager.BORDER_CYAN)
+        MatrixThemeManager.applyCardColors(binding.addressBarPill, enabled, R.drawable.bg_pill, cornerDp = 20f, fillColor = MatrixThemeManager.BG_PILL, strokeColor = MatrixThemeManager.BORDER_CYAN)
+        binding.tvAddressTitle.setTextColor(if (enabled) MatrixThemeManager.TEXT_PRIMARY else onSurface)
+        binding.ivSecurity.imageTintList = android.content.res.ColorStateList.valueOf(
+            if (enabled) MatrixThemeManager.TEXT_SECONDARY else onMuted
+        )
+        val iconTint = android.content.res.ColorStateList.valueOf(
+            if (enabled) MatrixThemeManager.TEXT_PRIMARY else onSurface
+        )
+        binding.btnBack.imageTintList = iconTint
+        binding.btnHome.imageTintList = iconTint
+        binding.btnRefreshStop.imageTintList = iconTint
+        binding.ivMenuIcon.imageTintList = android.content.res.ColorStateList.valueOf(
+            if (enabled) MatrixThemeManager.ACCENT_CYAN else onSurface
+        )
+        binding.tvTabCount.setTextColor(if (enabled) MatrixThemeManager.ACCENT_CYAN else onSurface)
+        if (enabled) {
+            binding.tvTabCount.background = MatrixThemeManager.createHudCardDrawable(
+                this,
+                cornerDp = 11f,
+                fillColor = MatrixThemeManager.BG_PILL,
+                strokeColor = MatrixThemeManager.BORDER_CYAN
+            )
+        } else {
+            binding.tvTabCount.background = ContextCompat.getDrawable(this, R.drawable.bg_pill)
+        }
+        binding.viewAddressProgress.setBackgroundColor(
+            if (enabled) android.graphics.Color.argb(56, 0, 255, 209)
+            else android.graphics.Color.parseColor("#26EB0028")
+        )
+
+        // Floating AI prompt, AI Siri card, Find bar & AMO banner
+        MatrixThemeManager.applyCardColors(binding.btnAiFloatingPrompt, enabled, R.drawable.bg_capsule_dock, cornerDp = 20f, strokeColor = MatrixThemeManager.BORDER_CYAN)
+        binding.tvAiFloatingLabel.setTextColor(if (enabled) MatrixThemeManager.ACCENT_CYAN else onSurface)
+
+        MatrixThemeManager.applyCardColors(binding.aiCardSurface, enabled, R.drawable.bg_capsule_dock, cornerDp = 24f, fillColor = MatrixThemeManager.BG_CARD_ALT, strokeColor = MatrixThemeManager.BORDER_CYAN)
+        binding.tvAiTitle.setTextColor(if (enabled) MatrixThemeManager.TEXT_PRIMARY else onSurface)
+        binding.tvAiStatus.setTextColor(if (enabled) MatrixThemeManager.TEXT_SECONDARY else onMuted)
+        binding.tvAiOutput.setTextColor(if (enabled) MatrixThemeManager.TEXT_PRIMARY else onSurface)
+        binding.btnAiClose.imageTintList = iconTint
+        if (enabled) {
+            binding.btnAiModelChip.background = MatrixThemeManager.createHudCardDrawable(this, cornerDp = 14f, fillColor = MatrixThemeManager.BG_PILL, strokeColor = MatrixThemeManager.BORDER_CYAN)
+            binding.btnAiModelChip.setTextColor(MatrixThemeManager.ACCENT_CYAN)
+        } else {
+            binding.btnAiModelChip.background = ContextCompat.getDrawable(this, R.drawable.bg_pill)
+            binding.btnAiModelChip.setTextColor(primary)
+        }
+
+        MatrixThemeManager.applyCardColors(binding.findInPageBar, enabled, R.drawable.bg_capsule_dock, cornerDp = 24f, strokeColor = MatrixThemeManager.BORDER_CYAN)
+        binding.etFindQuery.setTextColor(if (enabled) MatrixThemeManager.TEXT_PRIMARY else onSurface)
+        binding.etFindQuery.setHintTextColor(if (enabled) MatrixThemeManager.TEXT_SECONDARY else onMuted)
+        binding.tvFindCount.setTextColor(if (enabled) MatrixThemeManager.ACCENT_CYAN else onMuted)
+        binding.btnFindPrev.imageTintList = iconTint
+        binding.btnFindNext.imageTintList = iconTint
+        binding.btnFindClose.imageTintList = iconTint
+
+        if (enabled) {
+            binding.matrixCrtOverlay.triggerGlitchBurst()
         }
     }
 
@@ -1127,6 +1150,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     private fun switchToTab(index: Int) {
         if (index !in tabs.indices) return
+        currentTab()?.refreshThumbnail()
         activeTabIndex = index
         tabs.forEachIndexed { i, tab ->
             tab.surfaceView.visibility = when {
@@ -1334,9 +1358,31 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     // --- Dialogs: Tab Switcher, Chinese Grid Menu, Extension Popup, New Download ---
 
     private fun showTabSwitcher() {
+        currentTab()?.refreshThumbnail()
         val dialog = BottomSheetDialog(this, R.style.NeoBottomSheetDialog)
         val b = DialogTabSwitcherBinding.inflate(layoutInflater)
         dialog.setContentView(b.root)
+
+        val matrixEnabled = app.browserRepository.settings.value.matrixThemeEnabled
+        val d = resources.displayMetrics.density
+        val screenH = resources.displayMetrics.heightPixels
+
+        fun updateSheetListHeight() {
+            val rows = ((tabs.size + 1) / 2).coerceAtLeast(1)
+            val rowH = (194 * d).toInt()
+            val maxRvH = (screenH * 0.68f).toInt()
+            val targetRvH = (rows * rowH).coerceAtMost(maxRvH)
+            val lp = b.rvTabs.layoutParams
+            if (lp.height != targetRvH) {
+                lp.height = targetRvH
+                b.rvTabs.layoutParams = lp
+            }
+        }
+
+        if (matrixEnabled) {
+            b.root.setBackgroundColor(MatrixThemeManager.BG_CANVAS)
+            b.tvTabsHeader.setTextColor(MatrixThemeManager.TEXT_PRIMARY)
+        }
 
         val tabAdapter = object : RecyclerView.Adapter<TabVH>() {
             override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): TabVH {
@@ -1349,19 +1395,57 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 val t = tabs[position]
                 val cb = holder.b
                 val isActive = (position == activeTabIndex)
-                cb.tvTabTitle.text = t.title.ifBlank { t.currentUrl }
-                cb.tvTabUrl.text = if (t.isHome) "起始页" else t.currentUrl
+                val pageName = t.title.takeIf { it.isNotBlank() } ?: if (t.isHome) "主页" else "网页"
+                cb.tvTabTitle.text = pageName
                 cb.tvTabTypeBadge.visibility = if (t.isIncognito) View.VISIBLE else View.GONE
                 cb.tvTabActiveDot.visibility = if (isActive && !t.isIncognito) View.VISIBLE else View.GONE
-                cb.tabCardRoot.setBackgroundResource(
-                    if (isActive) R.drawable.bg_tab_card_active else R.drawable.bg_card
-                )
-                cb.tvTabTitle.setTextColor(
-                    ContextCompat.getColor(
-                        this@MainActivity,
-                        if (isActive) R.color.neo_primary else R.color.neo_on_surface
+
+                if (matrixEnabled) {
+                    MatrixThemeManager.applyCardColors(
+                        cb.tabCardRoot,
+                        true,
+                        R.drawable.bg_card,
+                        cornerDp = 18f,
+                        fillColor = if (isActive) MatrixThemeManager.BG_CARD_ALT else MatrixThemeManager.BG_CARD,
+                        strokeColor = if (isActive) MatrixThemeManager.ACCENT_CYAN else MatrixThemeManager.BORDER_CARD
                     )
-                )
+                    cb.tvTabTitle.setTextColor(
+                        if (isActive) MatrixThemeManager.ACCENT_CYAN else MatrixThemeManager.TEXT_PRIMARY
+                    )
+                    cb.btnCloseTab.imageTintList = android.content.res.ColorStateList.valueOf(MatrixThemeManager.TEXT_SECONDARY)
+                    cb.tabThumbFrame.background = MatrixThemeManager.createHudCardDrawable(
+                        this@MainActivity,
+                        cornerDp = 12f,
+                        fillColor = MatrixThemeManager.BG_PILL,
+                        strokeColor = MatrixThemeManager.BORDER_CARD
+                    )
+                } else {
+                    cb.tabCardRoot.setBackgroundResource(
+                        if (isActive) R.drawable.bg_tab_card_active else R.drawable.bg_card
+                    )
+                    cb.tvTabTitle.setTextColor(
+                        ContextCompat.getColor(
+                            this@MainActivity,
+                            if (isActive) R.color.neo_primary else R.color.neo_on_surface
+                        )
+                    )
+                }
+
+                val thumb = t.lastThumbnail
+                if (!t.isHome && thumb != null && !thumb.isRecycled) {
+                    cb.ivTabThumb.setImageBitmap(thumb)
+                    cb.ivTabThumb.visibility = View.VISIBLE
+                    cb.ivTabHomePlaceholder.visibility = View.GONE
+                } else {
+                    cb.ivTabThumb.visibility = View.GONE
+                    cb.ivTabHomePlaceholder.visibility = View.VISIBLE
+                    if (!t.isHome && t.favicon != null) {
+                        cb.ivTabHomePlaceholder.setImageBitmap(t.favicon)
+                    } else {
+                        cb.ivTabHomePlaceholder.setImageResource(R.drawable.ic_neo_brand)
+                    }
+                }
+
                 cb.root.setOnClickListener {
                     HapticHelper.tick(it)
                     switchToTab(position)
@@ -1375,6 +1459,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     }
                     b.tvTabsHeader.text = "标签页 (${tabs.size})"
                     b.btnRestoreClosedTab.visibility = if (closedTabUrls.isNotEmpty()) View.VISIBLE else View.GONE
+                    updateSheetListHeight()
                     notifyDataSetChanged()
                 }
             }
@@ -1384,6 +1469,10 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         b.rvTabs.layoutManager = GridLayoutManager(this, 2)
         b.rvTabs.adapter = tabAdapter
         b.btnRestoreClosedTab.visibility = if (closedTabUrls.isNotEmpty()) View.VISIBLE else View.GONE
+        updateSheetListHeight()
+
+        dialog.behavior.state = com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED
+        dialog.behavior.skipCollapsed = true
 
         b.btnRestoreClosedTab.setOnClickListener {
             val url = closedTabUrls.removeLastOrNull() ?: return@setOnClickListener
@@ -1480,7 +1569,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         )
 
         val entries = listOf(
-            MenuEntry("AI 总结", R.drawable.ic_ai_sparkle) {
+            MenuEntry("AI 总结", R.drawable.ic_chatgpt) {
                 if (tab == null || tab.isHome) {
                     Toast.makeText(this, "请先打开一个网页再使用 AI 总结", Toast.LENGTH_SHORT).show()
                 } else {
@@ -1517,7 +1606,9 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             },
             MenuEntry("页内查找", R.drawable.ic_find) {
                 if (tab != null && !tab.isHome) {
+                    setBottomBarVisible(true)
                     binding.findInPageBar.visibility = View.VISIBLE
+                    binding.findInPageBar.bringToFront()
                     binding.etFindQuery.postDelayed({
                         binding.etFindQuery.requestFocus()
                         val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
@@ -1526,7 +1617,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                         if (existing.isNotEmpty()) {
                             tab.findAllAsync(existing)
                         }
-                    }, 120)
+                    }, 220)
                     updateBackCallbackState()
                 }
             },
@@ -1890,6 +1981,15 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             binding.viewAddressProgress.pivotX = 0f
             binding.viewAddressProgress.scaleX = (progress / 100f).coerceIn(0.04f, 1f)
             binding.btnRefreshStop.setImageResource(R.drawable.ic_close)
+            val key = "$tabId:${tab.currentUrl}"
+            if (progress >= 80 && app.browserRepository.settings.value.aiAutoPromptEnabled &&
+                binding.aiSummaryOverlay.visibility != View.VISIBLE &&
+                lastAiPromptCheckedKey != key &&
+                AiSummarizerClient.isWhitelistedNewsArticle(tab.currentUrl)
+            ) {
+                lastAiPromptCheckedKey = key
+                showFloatingAiPrompt(tab)
+            }
         }
     }
 
@@ -1908,6 +2008,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     override fun onTabPageStarted(tabId: Int, url: String) {
         if (currentTab()?.id == tabId) {
             binding.amoInstallBanner.visibility = View.GONE
+            lastAiPromptCheckedKey = null
             hideFloatingAiPrompt()
             syncUiToActiveTab()
         }
@@ -1927,21 +2028,67 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             if (!tab.isHome && app.browserRepository.settings.value.aiAutoPromptEnabled &&
                 binding.aiSummaryOverlay.visibility != View.VISIBLE
             ) {
-                tab.evaluateScript("(function(){return (document.body&&document.body.innerText)?document.body.innerText.length:0;})();") { raw ->
-                    val len = raw?.trim()?.toIntOrNull()
-                    if (len != null) {
-                        if (len > 1000 && currentTab()?.id == tabId && !tab.isHome) {
-                            showFloatingAiPrompt(tab)
+                evaluateAiAutoPrompt(tab, tabId, url, retryAllowed = true)
+            }
+        }
+    }
+
+    private fun shouldTriggerAiPrompt(textLen: Int, contentImgCount: Int): Boolean {
+        if (textLen > 1000) return true
+        // Text-dense, low-image pages under 2000 chars (e.g. articles/docs/posts with <= 3 content images)
+        return textLen in 200..2000 && contentImgCount <= 3
+    }
+
+    private fun evaluateAiAutoPrompt(tab: BrowserTab, tabId: Int, url: String, retryAllowed: Boolean) {
+        val key = "$tabId:$url"
+        if (lastAiPromptCheckedKey == key && retryAllowed) return
+        if (AiSummarizerClient.isWhitelistedNewsArticle(url)) {
+            lastAiPromptCheckedKey = key
+            if (currentTab()?.id == tabId && !tab.isHome) {
+                showFloatingAiPrompt(tab)
+            }
+            return
+        }
+        val metricsJs = """
+            (function(){
+                var t = (document.body && document.body.innerText) ? document.body.innerText.replace(/\s+/g,'').length : 0;
+                var imgs = 0;
+                document.querySelectorAll('img').forEach(function(im){
+                    var r = im.getBoundingClientRect();
+                    if (r.width >= 60 && r.height >= 60) imgs++;
+                });
+                return t + ':' + imgs;
+            })();
+        """.trimIndent()
+        tab.evaluateScript(metricsJs) { raw ->
+            val cleaned = raw?.trim()?.trim('"')
+            val parts = cleaned?.split(':')
+            val textLen = parts?.getOrNull(0)?.toIntOrNull()
+            val imgCount = parts?.getOrNull(1)?.toIntOrNull() ?: 0
+            if (textLen != null) {
+                if (shouldTriggerAiPrompt(textLen, imgCount) && currentTab()?.id == tabId && !tab.isHome) {
+                    lastAiPromptCheckedKey = key
+                    showFloatingAiPrompt(tab)
+                } else if (retryAllowed) {
+                    binding.rootContainer.postDelayed({
+                        if (currentTab()?.id == tabId && !tab.isHome &&
+                            app.browserRepository.settings.value.aiAutoPromptEnabled &&
+                            binding.aiSummaryOverlay.visibility != View.VISIBLE
+                        ) {
+                            evaluateAiAutoPrompt(tab, tabId, url, retryAllowed = false)
                         }
-                    } else if (url.startsWith("http")) {
-                        lifecycleScope.launch(Dispatchers.IO) {
-                            val txt = AiSummarizerClient.fetchReadableTextFallback(url)
-                            if (txt.length > 1000) {
-                                withContext(Dispatchers.Main) {
-                                    if (currentTab()?.id == tabId && !tab.isHome) {
-                                        showFloatingAiPrompt(tab)
-                                    }
-                                }
+                    }, 650L)
+                }
+            } else if (url.startsWith("http")) {
+                lifecycleScope.launch(Dispatchers.IO) {
+                    val (txtLen, htmlImgCount) = AiSummarizerClient.fetchReadableMetaFallback(url)
+                    if (shouldTriggerAiPrompt(txtLen, htmlImgCount)) {
+                        withContext(Dispatchers.Main) {
+                            if (currentTab()?.id == tabId && !tab.isHome &&
+                                binding.aiSummaryOverlay.visibility != View.VISIBLE
+                            ) {
+                                lastAiPromptCheckedKey = key
+                                showFloatingAiPrompt(tab)
                             }
                         }
                     }
@@ -2174,6 +2321,14 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     private inner class SpeedDialAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         private var items: List<SpeedDialItem> = emptyList()
+        private var matrixEnabled: Boolean = false
+
+        fun setMatrixTheme(enabled: Boolean) {
+            if (matrixEnabled != enabled) {
+                matrixEnabled = enabled
+                notifyDataSetChanged()
+            }
+        }
 
         fun submit(list: List<SpeedDialItem>) {
             items = list
@@ -2190,16 +2345,43 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
         override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
             val b = (holder as DialVH).b
+            val titleColor = if (matrixEnabled) {
+                MatrixThemeManager.TEXT_PRIMARY
+            } else {
+                ContextCompat.getColor(this@MainActivity, R.color.neo_on_surface)
+            }
+            b.tvDialTitle.setTextColor(titleColor)
+            if (matrixEnabled) {
+                b.ivDialFavicon.background = MatrixThemeManager.createHudCardDrawable(
+                    this@MainActivity,
+                    cornerDp = 16f,
+                    fillColor = MatrixThemeManager.BG_PILL,
+                    strokeColor = MatrixThemeManager.BORDER_CYAN
+                )
+            } else {
+                b.ivDialFavicon.background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_pill)
+            }
+
             if (position == items.size) {
                 b.ivDialFavicon.visibility = View.GONE
                 b.tvDialBadge.visibility = View.VISIBLE
                 b.tvDialBadge.text = "+"
-                b.tvDialBadge.background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 16 * resources.displayMetrics.density
-                    setColor(ContextCompat.getColor(this@MainActivity, R.color.neo_surface_variant))
+                if (matrixEnabled) {
+                    b.tvDialBadge.background = MatrixThemeManager.createHudCardDrawable(
+                        this@MainActivity,
+                        cornerDp = 16f,
+                        fillColor = MatrixThemeManager.BG_PILL,
+                        strokeColor = MatrixThemeManager.BORDER_CYAN
+                    )
+                    b.tvDialBadge.setTextColor(MatrixThemeManager.ACCENT_CYAN)
+                } else {
+                    b.tvDialBadge.background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = 16 * resources.displayMetrics.density
+                        setColor(ContextCompat.getColor(this@MainActivity, R.color.neo_surface_variant))
+                    }
+                    b.tvDialBadge.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.neo_on_surface))
                 }
-                b.tvDialBadge.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.neo_on_surface))
                 b.tvDialTitle.text = "添加"
                 b.root.setOnClickListener { promptAddSpeedDial() }
                 b.root.setOnLongClickListener(null)

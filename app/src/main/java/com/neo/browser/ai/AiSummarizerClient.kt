@@ -1,7 +1,5 @@
 package com.neo.browser.ai
 
-import android.content.Context
-import android.webkit.CookieManager
 import com.google.gson.Gson
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
@@ -24,12 +22,52 @@ object AiSummarizerClient {
     private const val USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
-    private const val PREFS_NAME = "neo_ai_prefs"
-    private const val KEY_COOKIE = "mindpilot_cookie"
-    private const val KEY_MODEL = "mindpilot_model"
-
     const val DEFAULT_MODEL = "ChatGPT"
-    val AVAILABLE_MODELS = listOf("ChatGPT", "Mind Pilot", "Gemini", "Perplexity", "Claude")
+
+    private val NEWS_PORTAL_HOSTS = listOf(
+        // Domestic news, tech & info portals
+        "ithome.com", "36kr.com", "sspai.com", "huxiu.com", "tmtpost.com",
+        "ifanr.com", "infoq.cn", "juejin.cn", "csdn.net", "cnblogs.com",
+        "zhihu.com", "mp.weixin.qq.com", "qq.com", "163.com", "sina.com.cn",
+        "sohu.com", "thepaper.cn", "caixin.com", "yicai.com", "wallstreetcn.com",
+        "cls.cn", "jiemian.com", "guancha.cn", "cnbeta.com.sc", "chiphell.com",
+        "mydrivers.com", "zol.com.cn", "toutiao.com", "ifeng.com", "xinhuanet.com",
+        "people.com.cn", "cctv.com", "chinanews.com.cn", "pingwest.com", "geekpark.net",
+        "solidot.org", "v2ex.com", "oschina.net", "cnblogs.com", "segmentfault.com",
+        // International news, tech & info portals
+        "bbc.com", "bbc.co.uk", "cnn.com", "nytimes.com", "reuters.com",
+        "apnews.com", "theguardian.com", "washingtonpost.com", "wsj.com", "bloomberg.com",
+        "ft.com", "economist.com", "forbes.com", "businessinsider.com", "cnbc.com",
+        "theverge.com", "techcrunch.com", "arstechnica.com", "wired.com", "engadget.com",
+        "9to5google.com", "9to5mac.com", "macrumors.com", "xda-developers.com", "androidauthority.com",
+        "news.ycombinator.com", "medium.com", "substack.com", "wikipedia.org", "reddit.com",
+        "nhk.or.jp", "asahi.com", "nikkei.com", "dw.com", "france24.com", "aljazeera.com"
+    )
+
+    private val NON_ARTICLE_PATHS = setOf(
+        "", "/", "index", "index.html", "index.htm", "index.shtml", "default.html",
+        "home", "news", "m", "cn", "en", "zh", "zh-cn", "mobile"
+    )
+
+    fun isWhitelistedNewsArticle(url: String?): Boolean {
+        if (url.isNullOrBlank() || !url.startsWith("http")) return false
+        return try {
+            val uri = android.net.Uri.parse(url)
+            val host = uri.host?.lowercase()?.removePrefix("www.") ?: return false
+            val matched = NEWS_PORTAL_HOSTS.any { domain ->
+                host == domain || host.endsWith(".$domain")
+            }
+            if (!matched) return false
+
+            val trimmedPath = uri.encodedPath?.trim('/')?.lowercase().orEmpty()
+            val query = uri.encodedQuery.orEmpty()
+            // Homepage/channel root has empty or generic index path with no article query
+            val isGenericHomePath = NON_ARTICLE_PATHS.contains(trimmedPath)
+            !isGenericHomePath || query.contains("id=", true) || query.contains("article", true)
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val gson = Gson()
@@ -58,38 +96,26 @@ object AiSummarizerClient {
         }
     }
 
-    fun getSavedCookie(context: Context): String {
-        val saved = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_COOKIE, "")
-            .orEmpty()
-            .trim()
-        if (saved.isNotEmpty()) return saved
+    fun fetchReadableMetaFallback(url: String): Pair<Int, Int> {
         return try {
-            CookieManager.getInstance().getCookie(BASE_URL).orEmpty().trim()
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", USER_AGENT)
+                .build()
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return 0 to 0
+                val html = resp.body?.string().orEmpty()
+                val imgCount = Regex("<img\\b", RegexOption.IGNORE_CASE).findAll(html).count()
+                val cleaned = html.replace(Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), " ")
+                    .replace(Regex("<style[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), " ")
+                    .replace(Regex("<[^>]+>"), " ")
+                    .replace(Regex("\\s+"), "")
+                    .trim()
+                cleaned.length to imgCount
+            }
         } catch (_: Exception) {
-            ""
+            0 to 0
         }
-    }
-
-    fun saveCookie(context: Context, cookie: String) {
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_COOKIE, cookie.trim())
-            .apply()
-    }
-
-    fun getSelectedModel(context: Context): String {
-        val model = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_MODEL, DEFAULT_MODEL)
-        return if (model != null && AVAILABLE_MODELS.contains(model)) model else DEFAULT_MODEL
-    }
-
-    fun setSelectedModel(context: Context, model: String) {
-        if (!AVAILABLE_MODELS.contains(model)) return
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_MODEL, model)
-            .apply()
     }
 
     fun fetchReadableTextFallback(url: String): String {
@@ -114,8 +140,6 @@ object AiSummarizerClient {
     }
 
     fun summarizePage(
-        cookie: String,
-        model: String,
         pageTitle: String,
         pageUrl: String,
         pageText: String,
@@ -124,6 +148,7 @@ object AiSummarizerClient {
         onComplete: () -> Unit,
         onError: (String) -> Unit
     ) {
+        val model = DEFAULT_MODEL
         val prompt = buildString {
             append("请用简洁清晰的中文总结以下网页的核心内容（先一句话概括主题，再用 3-5 条要点列出关键信息）：\n\n")
             if (pageTitle.isNotBlank()) append("标题：$pageTitle\n")
@@ -177,7 +202,6 @@ object AiSummarizerClient {
                 .header("app-version-id", APP_VERSION_ID)
                 .header("Content-Type", "application/json")
                 .header("User-Agent", USER_AGENT)
-                .apply { if (cookie.isNotBlank()) header("Cookie", cookie) }
                 .post(bodyJson.toRequestBody(jsonMediaType))
                 .build()
             val preCall = client.newCall(preReq)
@@ -196,7 +220,6 @@ object AiSummarizerClient {
                 .header("app-version-id", APP_VERSION_ID)
                 .header("Content-Type", "application/json")
                 .header("User-Agent", USER_AGENT)
-                .apply { if (cookie.isNotBlank()) header("Cookie", cookie) }
                 .post(bodyJson.toRequestBody(jsonMediaType))
                 .build()
 
@@ -205,12 +228,7 @@ object AiSummarizerClient {
             chatCall.execute().use { resp ->
                 if (!resp.isSuccessful) {
                     val errText = resp.body?.string()?.take(200).orEmpty()
-                    val msg = if (resp.code == 401 || resp.code == 403) {
-                        "鉴权失败 (${resp.code})，请点击右上角钥匙图标配置有效的 MindPilot Cookie"
-                    } else {
-                        "请求失败 (${resp.code}): $errText"
-                    }
-                    onError(msg)
+                    onError("请求失败 (${resp.code}): $errText")
                     return
                 }
 

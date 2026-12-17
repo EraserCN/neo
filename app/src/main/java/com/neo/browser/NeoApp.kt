@@ -10,6 +10,7 @@ import com.neo.browser.engine.EngineType
 import com.neo.browser.engine.GeckoEngineRuntime
 import com.neo.browser.engine.GeckoPluginLoader
 import com.neo.browser.extensions.ExtensionManager
+import com.neo.browser.ui.AboutActivity
 
 class NeoApp : Application() {
     lateinit var browserRepository: BrowserRepository
@@ -53,6 +54,10 @@ class NeoApp : Application() {
         downloadEngine = DownloadEngine(this, downloadRepository, browserRepository)
         extensionManager = ExtensionManager(this)
         faviconManager = FaviconManager(this)
+
+        if (!browserRepository.settings.value.matrixThemeEnabled) {
+            AboutActivity.setMatrixThemeUnlocked(this, false)
+        }
 
         if (GeckoPluginLoader.isGeckoInjected) {
             val runtime = GeckoPluginLoader.loadGeckoRuntime()
