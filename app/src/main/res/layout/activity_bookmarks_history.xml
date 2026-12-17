@@ -16,7 +16,7 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:paddingHorizontal="20dp"
-        android:paddingBottom="10dp"
+        android:paddingBottom="8dp"
         android:text="书签与历史"
         android:textColor="@color/neo_on_surface"
         android:textSize="26sp"
@@ -56,18 +56,52 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="16dp"
-        android:paddingVertical="10dp">
+        android:paddingTop="10dp"
+        android:paddingBottom="6dp">
 
-        <EditText
-            android:id="@+id/etFilter"
+        <LinearLayout
+            android:id="@+id/searchBoxContainer"
             android:layout_width="0dp"
-            android:layout_height="42dp"
+            android:layout_height="38dp"
             android:layout_weight="1"
             android:background="@drawable/bg_card"
-            android:hint="搜索标题或网址..."
-            android:paddingHorizontal="16dp"
-            android:singleLine="true"
-            android:textSize="13sp" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="12dp">
+
+            <ImageView
+                android:id="@+id/ivFilterSearch"
+                android:layout_width="16dp"
+                android:layout_height="16dp"
+                android:src="@drawable/ic_search"
+                app:tint="@color/neo_on_surface_muted" />
+
+            <EditText
+                android:id="@+id/etFilter"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:background="@null"
+                android:hint="搜索标题或网址..."
+                android:imeOptions="actionSearch"
+                android:inputType="text"
+                android:singleLine="true"
+                android:textColor="@color/neo_on_surface"
+                android:textColorHint="@color/neo_on_surface_muted"
+                android:textSize="13sp" />
+
+            <ImageButton
+                android:id="@+id/btnClearQuery"
+                android:layout_width="26dp"
+                android:layout_height="26dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="清除关键词"
+                android:padding="4dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_close"
+                android:visibility="gone" />
+        </LinearLayout>
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnClearHistory"
@@ -77,12 +111,34 @@
             android:layout_marginStart="6dp"
             android:insetTop="0dp"
             android:insetBottom="0dp"
+            android:minWidth="0dp"
             android:minHeight="36dp"
+            android:paddingHorizontal="10dp"
             android:text="清空"
             android:textColor="@color/neo_danger"
             android:textSize="12sp"
             android:visibility="gone" />
     </LinearLayout>
+
+    <!-- Time Period Quick Filter Strip (Visible on History tab) -->
+    <HorizontalScrollView
+        android:id="@+id/scrollHistoryPeriods"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingHorizontal="16dp"
+        android:paddingBottom="4dp"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <com.google.android.material.chip.ChipGroup
+            android:id="@+id/chipGroupPeriods"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            app:chipSpacingHorizontal="6dp"
+            app:selectionRequired="true"
+            app:singleLine="true"
+            app:singleSelection="true" />
+    </HorizontalScrollView>
 
     <com.neo.browser.ui.SwipeSwitchFrameLayout
         android:id="@+id/swipeContentContainer"
@@ -95,7 +151,7 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent"
             android:clipToPadding="false"
-            android:paddingHorizontal="16dp"
+            android:paddingHorizontal="14dp"
             android:paddingBottom="24dp" />
 
         <TextView

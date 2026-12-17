@@ -26,8 +26,15 @@ class ChangelogActivity : AppCompatActivity() {
 
     private val releaseHistory = listOf(
         ReleaseNote(
-            version = "v1.0.5",
+            version = "v1.0.6",
             tag = "当前版本",
+            items = listOf(
+                "历史记录重构为更紧凑的分时段卡片列表（最近 1 小时 / 今天凌晨·上午·下午·晚上 / 昨天 / 最近 7 天 / 更早），新增时段快捷筛选与多关键词空格匹配搜索"
+            )
+        ),
+        ReleaseNote(
+            version = "v1.0.5",
+            tag = "液态玻璃与增量 OTA",
             items = listOf(
                 "重构底栏与液态玻璃质感：移除后退和主页按钮，在非主页显示快速新建标签页 `+` 按钮，菜单改为更紧凑的三竖点并赋予底栏液态玻璃质感",
                 "新增左右滑动手势：下载管理与书签/历史页支持左右滑动切换菜单，标签页管理支持左右滑动卡片快速关闭标签",
