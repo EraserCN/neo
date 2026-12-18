@@ -121,6 +121,33 @@ def main():
         default=[],
         help="Baseline entry in format versionCode:versionName:/path/to/old.apk",
     )
+    parser.add_argument(
+        "--plugin-new-apk",
+        default=None,
+        help="New Gecko plugin APK; enables the plugin OTA block and plugin delta patches",
+    )
+    parser.add_argument(
+        "--plugin-base",
+        action="append",
+        default=[],
+        help="Plugin baseline entry in format versionCode:versionName:/path/to/old-plugin.apk",
+    )
+    parser.add_argument(
+        "--plugin-version-code",
+        type=int,
+        default=None,
+        help="Plugin versionCode (defaults to --version-code; plugin ships in lockstep with the app)",
+    )
+    parser.add_argument(
+        "--plugin-version-name",
+        default=None,
+        help="Plugin versionName (defaults to --version-name)",
+    )
+    parser.add_argument(
+        "--plugin-full-apk-name",
+        default="neo-gecko-engine.apk",
+        help="Release asset name of the full plugin APK used in the manifest URL",
+    )
     args = parser.parse_args()
 
     os.makedirs(args.out_dir, exist_ok=True)
@@ -161,6 +188,53 @@ def main():
             "targetSha256": new_sha,
         })
 
+    plugin_block = None
+    if args.plugin_new_apk:
+        with open(args.plugin_new_apk, "rb") as f:
+            plugin_new_data = f.read()
+        plugin_new_sha = hashlib.sha256(plugin_new_data).hexdigest()
+        plugin_code = args.plugin_version_code if args.plugin_version_code is not None else args.version_code
+        plugin_ver = args.plugin_version_name if args.plugin_version_name is not None else args.version_name
+        plugin_full_name = args.plugin_full_apk_name
+        plugin_patches_meta = []
+        for entry in args.plugin_base:
+            parts = entry.split(":", 2)
+            if len(parts) != 3:
+                raise ValueError(f"Invalid --plugin-base value: {entry}")
+            old_code = int(parts[0])
+            old_ver = parts[1]
+            old_path = parts[2]
+            with open(old_path, "rb") as f:
+                old_data = f.read()
+            old_sha = hashlib.sha256(old_data).hexdigest()
+            patch_bytes = build_rolling_patch(old_data, plugin_new_data)
+            patch_name = f"neo-gecko-delta-{old_code}-to-{plugin_code}.npatch"
+            patch_out = os.path.join(args.out_dir, patch_name)
+            with open(patch_out, "wb") as f:
+                f.write(patch_bytes)
+            patch_sha = hashlib.sha256(patch_bytes).hexdigest()
+            ratio = (1.0 - len(patch_bytes) / len(plugin_new_data)) * 100.0
+            print(f"Generated {patch_name}: {len(patch_bytes)/1024/1024:.2f} MiB (saved {ratio:.1f}% vs {len(plugin_new_data)/1024/1024:.2f} MiB)")
+            plugin_patches_meta.append({
+                "fromVersionCode": old_code,
+                "fromVersionName": old_ver,
+                "baseSha256": old_sha,
+                "patchName": patch_name,
+                "patchUrl": f"{base_url}/{patch_name}",
+                "patchSize": len(patch_bytes),
+                "patchSha256": patch_sha,
+                "targetSha256": plugin_new_sha,
+            })
+        plugin_block = {
+            "versionCode": plugin_code,
+            "versionName": plugin_ver,
+            "fullApkName": plugin_full_name,
+            "fullApkUrl": f"{base_url}/{plugin_full_name}",
+            "fullApkSize": len(plugin_new_data),
+            "fullApkSha256": plugin_new_sha,
+            "patches": plugin_patches_meta,
+        }
+
     manifest = {
         "versionCode": args.version_code,
         "versionName": args.version_name,
@@ -171,6 +245,8 @@ def main():
         "fullApkSha256": new_sha,
         "patches": patches_meta,
     }
+    if plugin_block is not None:
+        manifest["plugin"] = plugin_block
 
     manifest_path = os.path.join(args.out_dir, "update-manifest.json")
     with open(manifest_path, "w", encoding="utf-8") as f:

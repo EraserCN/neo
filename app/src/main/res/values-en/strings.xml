@@ -186,6 +186,22 @@
     <string name="engine_download_progress_fmt">Downloading: %1$s MB / %2$s MB (%3$d%%)</string>
     <string name="engine_download_failed_fmt">Download failed: %1$s. Tap "Install locally" or long-press the button to change the URL.</string>
     <string name="network_error">network error</string>
+
+    <!-- Passkey support (GMS hook) -->
+    <string name="section_passkey">Passkey Support</string>
+    <string name="passkey_toggle_title">Enable Passkey Support</string>
+    <string name="passkey_hook_status_installed">GMS Hook module installed</string>
+    <string name="passkey_hook_status_missing">GMS Hook module not installed</string>
+    <string name="passkey_install_btn">Install / Update Hook</string>
+    <string name="passkey_uninstall_btn">Uninstall</string>
+    <string name="passkey_lsposed_note">Web passkeys rely on the GMS Hook module (requires Root + LSPosed). After installing, enable the module and scope it to Google Play Services in LSPosed, or the credential prompt won\'t appear.</string>
+    <string name="passkey_not_enabled_toast">Passkey support is not enabled: install and enable the GMS Hook module in Settings</string>
+    <string name="passkey_install_dialog_title">Install Passkey Support</string>
+    <string name="passkey_install_dialog_message">Web passkeys require the GMS Hook module (requires Root + LSPosed). Tap \"Go to install\" to open Settings; after installing, enable the module and scope it to Google Play Services in LSPosed.</string>
+    <string name="passkey_install_dialog_go">Go to install</string>
+    <string name="passkey_downloading">Downloading Hook module...</string>
+    <string name="passkey_download_failed_fmt">Download failed: %1$s</string>
+    <string name="passkey_uninstall_failed">Unable to launch the uninstaller</string>
     <string name="whitelist_title">Dark Mode Web Whitelist</string>
     <string name="whitelist_empty_message">No domains whitelisted yet.\nWhitelisted sites keep their original colors in dark mode.</string>
     <string name="whitelist_add_domain">Add domain</string>

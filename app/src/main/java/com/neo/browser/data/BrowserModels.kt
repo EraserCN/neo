@@ -105,5 +105,6 @@ data class BrowserSettings(
     val appLanguage: String = "system",
     val matrixThemeEnabled: Boolean = false,
     val matrixCrtEnabled: Boolean = true,
-    val matrixGlitchEnabled: Boolean = true
+    val matrixGlitchEnabled: Boolean = true,
+    val passkeySupportEnabled: Boolean = false
 )

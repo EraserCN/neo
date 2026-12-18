@@ -11,6 +11,7 @@ keystore.properties
 app/build/
 engine-api/build/
 gecko-plugin/build/
+tools/gms-fido-hook/build/
 captures/
 .externalNativeBuild/
 .cxx/
@@ -19,3 +20,8 @@ captures/
 *.npatch
 ota-baselines/
 update-manifest.json
+
+# Local build / agent temp artifacts
+.kotlin/
+.tmp-shots/
+__pycache__/

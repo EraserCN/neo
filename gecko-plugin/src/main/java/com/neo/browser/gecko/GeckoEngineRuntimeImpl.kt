@@ -1,6 +1,8 @@
 package com.neo.browser.gecko
 
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -38,6 +40,35 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime {
             .build()
         val rt = GeckoRuntime.create(appContext, settings)
         runtime = rt
+        // GeckoView WebAuthn / passkey: GMS hands back a PendingIntent that must
+        // be launched for result; without an ActivityDelegate GeckoRuntime throws
+        // "No delegate attached" and the credential UI never shows. The transparent
+        // helper activity (app module) captures the credential result and resolves
+        // the promise through WebAuthnActivityResult.
+        rt.setActivityDelegate(object : GeckoRuntime.ActivityDelegate {
+            private val codes = java.util.concurrent.atomic.AtomicInteger(1000)
+
+            override fun onStartActivityForResult(pendingIntent: PendingIntent): GeckoResult<Intent> {
+                val result = GeckoResult<Intent>()
+                val code = codes.getAndIncrement()
+                com.neo.browser.engine.WebAuthnActivityResult.register(code) { intent ->
+                    // Never complete with null: GeckoView's WebAuthnTokenManager
+                    // dereferences the intent without a null check (uncaught NPE
+                    // crash). An intent without credential extras is handled
+                    // gracefully as "no credential data" (promise rejected).
+                    result.complete(intent ?: Intent())
+                }
+                val launch = Intent()
+                    .setClassName(appCtx!!.packageName, "com.neo.browser.ui.GeckoWebAuthnActivity")
+                    .putExtra("neo_webauthn_request_code", code)
+                    .putExtra("neo_webauthn_pending_intent", pendingIntent)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    appCtx?.startActivity(launch)
+                }
+                return result
+            }
+        })
         writeSigBypassPrefToProfile(appContext)
 
         // 自动批准扩展安装/更新提示：GeckoView 要求宿主应答 InstallPrompt，

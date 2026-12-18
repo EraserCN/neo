@@ -15,8 +15,10 @@ import androidx.core.content.FileProvider
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.neo.browser.BuildConfig
+import com.neo.browser.engine.GeckoPluginLoader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -61,6 +63,17 @@ object OtaUpdateManager {
         val targetSha256: String
     )
 
+    /** Gecko 内核插件的 OTA 更新计划；字段含义与主应用一致，base 为已安装插件 APK。 */
+    data class PluginUpdatePlan(
+        val versionCode: Long,
+        val versionName: String,
+        val fullApkUrl: String,
+        val fullApkSize: Long,
+        val fullApkSha256: String,
+        val matchingPatch: DeltaPatchInfo?,
+        val localPluginApk: File?
+    )
+
     data class UpdatePlan(
         val versionCode: Long,
         val versionName: String,
@@ -69,7 +82,8 @@ object OtaUpdateManager {
         val fullApkSize: Long,
         val fullApkSha256: String,
         val matchingPatch: DeltaPatchInfo?,
-        val localBaseApk: File?
+        val localBaseApk: File?,
+        val pluginPlan: PluginUpdatePlan? = null
     )
 
     sealed class CheckResult {
@@ -130,7 +144,7 @@ object OtaUpdateManager {
                 val skippedCode = getSkippedVersionCode(activity)
                 val skippedName = getSkippedVersionName(activity)
                 val shouldPrompt = result.plan.versionCode > skippedCode &&
-                    (skippedName.isBlank() || result.plan.versionName != skippedName)
+                        (skippedName.isBlank() || result.plan.versionName != skippedName)
                 if (shouldPrompt) {
                     showUpdateDialog(activity, result.plan, isAutoPrompt = true)
                 }
@@ -173,6 +187,7 @@ object OtaUpdateManager {
                     onStatus?.invoke(false, "发现新版本 v${result.plan.versionName}")
                     showUpdateDialog(activity, result.plan, isAutoPrompt = false)
                 }
+
                 is CheckResult.UpToDate -> {
                     onStatus?.invoke(false, "已是最新版本")
                     Toast.makeText(
@@ -181,6 +196,7 @@ object OtaUpdateManager {
                         Toast.LENGTH_SHORT
                     ).show()
                 }
+
                 is CheckResult.Error -> {
                     onStatus?.invoke(false, "已是最新版本")
                     Toast.makeText(
@@ -206,6 +222,12 @@ object OtaUpdateManager {
         } catch (_: Exception) {
             ""
         }
+        // Gecko 插件本地 versionCode（未安装为 0），用于匹配 manifest 的插件增量补丁
+        val localPluginCode = try {
+            GeckoPluginLoader.getPluginVersionCode(context).toLong()
+        } catch (_: Exception) {
+            0L
+        }
 
         // 1. Prefer direct update-manifest.json on latest release (no GitHub API rate limit)
         try {
@@ -217,7 +239,7 @@ object OtaUpdateManager {
                 if (resp.isSuccessful) {
                     val body = resp.body?.string().orEmpty()
                     if (body.isNotBlank()) {
-                        val plan = parseManifest(body, localCode, localSha, baseApk)
+                        val plan = parseManifest(body, localCode, localSha, baseApk, localPluginCode)
                         if (plan != null) {
                             return if (isRemoteNewer(plan.versionCode, plan.versionName, localCode, localName)) {
                                 CheckResult.Available(plan)
@@ -261,7 +283,8 @@ object OtaUpdateManager {
         jsonStr: String,
         localCode: Long,
         localSha: String,
-        baseApk: File?
+        baseApk: File?,
+        localPluginCode: Long
     ): UpdatePlan? {
         val obj = JsonParser.parseString(jsonStr).asJsonObject
         val verCode = obj.get("versionCode")?.asLong ?: return null
@@ -306,7 +329,56 @@ object OtaUpdateManager {
             fullApkSize = fullSize,
             fullApkSha256 = fullSha,
             matchingPatch = matchedPatch,
-            localBaseApk = baseApk
+            localBaseApk = baseApk,
+            pluginPlan = parsePluginBlock(obj, localPluginCode)
+        )
+    }
+
+    /**
+     * 解析 manifest 的 plugin 块。仅当本地已安装插件且其 versionCode 低于 manifest 时才产生计划；
+     * 补丁匹配只比较 fromVersionCode（base SHA 由 NeoPatchApplier 在下载时内部校验，
+     * 避免每次检查都对 80MB 的插件 APK 做哈希）。
+     */
+    private fun parsePluginBlock(obj: JsonObject, localPluginCode: Long): PluginUpdatePlan? {
+        if (localPluginCode <= 0L) return null
+        val p = obj.getAsJsonObject("plugin") ?: return null
+        val verCode = p.get("versionCode")?.asLong ?: return null
+        if (verCode <= localPluginCode) return null
+        val verName = p.get("versionName")?.asString?.trim().orEmpty()
+        val fullUrl = p.get("fullApkUrl")?.asString?.trim().orEmpty().ifBlank { return null }
+        val fullSize = p.get("fullApkSize")?.asLong ?: 0L
+        val fullSha = p.get("fullApkSha256")?.asString?.trim().orEmpty()
+
+        var matchedPatch: DeltaPatchInfo? = null
+        val patchesEl = p.getAsJsonArray("patches")
+        if (patchesEl != null) {
+            for (el in patchesEl) {
+                val pObj = el.asJsonObject
+                val fromCode = pObj.get("fromVersionCode")?.asLong ?: continue
+                if (fromCode != localPluginCode) continue
+                val patchUrl = pObj.get("patchUrl")?.asString?.trim().orEmpty()
+                if (patchUrl.isNotBlank()) {
+                    matchedPatch = DeltaPatchInfo(
+                        fromVersionCode = fromCode,
+                        fromVersionName = pObj.get("fromVersionName")?.asString.orEmpty(),
+                        baseSha256 = pObj.get("baseSha256")?.asString?.trim().orEmpty(),
+                        patchUrl = patchUrl,
+                        patchSize = pObj.get("patchSize")?.asLong ?: 0L,
+                        patchSha256 = pObj.get("patchSha256")?.asString.orEmpty(),
+                        targetSha256 = pObj.get("targetSha256")?.asString.orEmpty()
+                    )
+                    break
+                }
+            }
+        }
+        return PluginUpdatePlan(
+            versionCode = verCode,
+            versionName = verName,
+            fullApkUrl = fullUrl,
+            fullApkSize = fullSize,
+            fullApkSha256 = fullSha,
+            matchingPatch = matchedPatch,
+            localPluginApk = null
         )
     }
 
@@ -420,7 +492,10 @@ object OtaUpdateManager {
         }
 
         val notes = plan.changelog.ifBlank { "包含体验优化与问题修复。" }
-        val msg = "$sizeSummary\n\n$notes"
+        val pluginNote = if (plan.pluginPlan != null) {
+            "\n\nGecko 内核插件也有更新，主应用更新完成后将提示你更新。"
+        } else ""
+        val msg = "$sizeSummary\n\n$notes$pluginNote"
 
         val builder = MaterialAlertDialogBuilder(activity)
             .setTitle("发现新版本 v${plan.versionName}")
@@ -618,6 +693,249 @@ object OtaUpdateManager {
                     Toast.makeText(
                         activity,
                         "更新失败：${t.message ?: "网络异常"}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
+    /**
+     * 按需拉取 Gecko 插件更新计划（用户确认更新插件时调用）：读取 manifest、按本地插件
+     * versionCode 匹配增量补丁，并定位已安装插件 APK 文件。manifest 不可用或无 plugin 块
+     * 时返回 null（调用方回退到手动下载流程）。
+     */
+    suspend fun fetchPluginUpdatePlan(context: Context): PluginUpdatePlan? =
+        withContext(Dispatchers.IO) {
+            val localPluginCode = try {
+                GeckoPluginLoader.getPluginVersionCode(context).toLong()
+            } catch (_: Exception) {
+                0L
+            }
+            if (localPluginCode <= 0L) return@withContext null
+            try {
+                val req = Request.Builder()
+                    .url(MANIFEST_URL)
+                    .header("User-Agent", "NeoBrowser/${getLocalVersionName(context)}")
+                    .build()
+                val body = httpClient.newCall(req).execute().use { resp ->
+                    if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+                }
+                if (body.isBlank()) return@withContext null
+                val obj = JsonParser.parseString(body).asJsonObject
+                val plan = parsePluginBlock(obj, localPluginCode) ?: return@withContext null
+                val pluginApk = try {
+                    File(
+                        context.packageManager
+                            .getApplicationInfo(GeckoPluginLoader.PLUGIN_PACKAGE, 0)
+                            .sourceDir
+                    ).takeIf { it.exists() && it.canRead() }
+                } catch (_: Exception) {
+                    null
+                }
+                plan.copy(localPluginApk = pluginApk)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+    /**
+     * Gecko 插件 OTA 更新入口：解析已安装插件 APK 后下载增量补丁（失败自动回退完整包），
+     * 合并校验并拉起系统安装器更新插件包。插件在应用重启后生效。
+     */
+    fun startPluginUpdate(activity: AppCompatActivity, plan: PluginUpdatePlan) {
+        val pluginApk = plan.localPluginApk ?: try {
+            File(
+                activity.packageManager
+                    .getApplicationInfo(GeckoPluginLoader.PLUGIN_PACKAGE, 0)
+                    .sourceDir
+            ).takeIf { it.exists() && it.canRead() }
+        } catch (_: Exception) {
+            null
+        }
+        startPluginDownloadAndInstall(
+            activity,
+            plan.copy(localPluginApk = pluginApk),
+            useDelta = plan.matchingPatch != null
+        )
+    }
+
+    private fun startPluginDownloadAndInstall(
+        activity: AppCompatActivity,
+        plan: PluginUpdatePlan,
+        useDelta: Boolean
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !activity.packageManager.canRequestPackageInstalls()
+        ) {
+            MaterialAlertDialogBuilder(activity)
+                .setTitle("需要允许安装应用")
+                .setMessage("请在系统设置中允许 Neo 安装更新包，授权后再点击立即更新。")
+                .setPositiveButton("去设置") { _, _ ->
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${activity.packageName}")
+                    )
+                    activity.startActivity(intent)
+                }
+                .setNegativeButton("取消", null)
+                .show()
+            return
+        }
+
+        val d = activity.resources.displayMetrics.density
+        val pad = (20 * d).toInt()
+        val tvStatus = TextView(activity).apply {
+            text = if (useDelta) "正在连接下载内核增量补丁..." else "正在连接下载内核插件..."
+            textSize = 13.5f
+        }
+        val progressBar = ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+            isIndeterminate = true
+            max = 100
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = (14 * d).toInt() }
+        }
+        val container = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, (12 * d).toInt(), pad, (6 * d).toInt())
+            addView(tvStatus)
+            addView(progressBar)
+        }
+
+        var job: Job? = null
+        val progressDialog = MaterialAlertDialogBuilder(activity)
+            .setTitle("正在更新 Gecko 内核插件")
+            .setView(container)
+            .setCancelable(false)
+            .setNegativeButton("取消") { _, _ -> job?.cancel() }
+            .create()
+        progressDialog.show()
+
+        job = activity.lifecycleScope.launch(Dispatchers.IO) {
+            val updateDir = File(activity.cacheDir, "ota-updates").apply { mkdirs() }
+            val targetApk = File(updateDir, "neo-gecko-engine.apk")
+            if (targetApk.exists()) targetApk.delete()
+
+            try {
+                var installedApkReady = false
+                val patch = plan.matchingPatch
+                val baseApk = plan.localPluginApk
+
+                if (useDelta && patch != null && baseApk != null && baseApk.canRead()) {
+                    val patchFile =
+                        File(updateDir, "gecko-delta-${patch.fromVersionCode}-to-${plan.versionCode}.npatch")
+                    try {
+                        downloadFileWithProgress(patch.patchUrl, patchFile) { done, total ->
+                            coroutineContext.ensureActive()
+                            withContext(Dispatchers.Main) {
+                                if (total > 0) {
+                                    val pct = ((done * 100L) / total).toInt().coerceIn(0, 100)
+                                    progressBar.isIndeterminate = false
+                                    progressBar.progress = pct
+                                    tvStatus.text =
+                                        "下载内核增量补丁：${formatSize(done)} / ${formatSize(total)} ($pct%)"
+                                } else {
+                                    progressBar.isIndeterminate = true
+                                    tvStatus.text = "下载内核增量补丁：${formatSize(done)}"
+                                }
+                            }
+                        }
+
+                        if (patch.patchSha256.isNotBlank()) {
+                            val actualPatchSha = NeoPatchApplier.sha256Hex(patchFile)
+                            require(actualPatchSha.equals(patch.patchSha256, ignoreCase = true)) {
+                                "内核增量补丁校验失败"
+                            }
+                        }
+
+                        withContext(Dispatchers.Main) {
+                            progressBar.isIndeterminate = false
+                            progressBar.progress = 0
+                            tvStatus.text = "正在合并内核增量补丁并校验插件..."
+                        }
+
+                        val applyRes = NeoPatchApplier.applyPatch(baseApk, patchFile, targetApk) { pct ->
+                            activity.runOnUiThread {
+                                if (!activity.isFinishing && !activity.isDestroyed) {
+                                    progressBar.progress = pct
+                                    tvStatus.text = "正在合并内核增量补丁 ($pct%)"
+                                }
+                            }
+                        }
+                        applyRes.getOrThrow()
+
+                        if (plan.fullApkSha256.isNotBlank()) {
+                            val actualTargetSha = NeoPatchApplier.sha256Hex(targetApk)
+                            require(actualTargetSha.equals(plan.fullApkSha256, ignoreCase = true)) {
+                                "目标插件 SHA-256 校验失败"
+                            }
+                        }
+                        installedApkReady = true
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Throwable) {
+                        // 增量补丁或 base 校验失败时无缝回退完整插件包
+                        if (targetApk.exists()) targetApk.delete()
+                        withContext(Dispatchers.Main) {
+                            progressBar.isIndeterminate = true
+                            tvStatus.text = "增量补丁不兼容，自动切换完整包下载..."
+                        }
+                    } finally {
+                        if (patchFile.exists()) patchFile.delete()
+                    }
+                }
+
+                if (!installedApkReady) {
+                    downloadFileWithProgress(plan.fullApkUrl, targetApk) { done, total ->
+                        coroutineContext.ensureActive()
+                        withContext(Dispatchers.Main) {
+                            if (total > 0) {
+                                val pct = ((done * 100L) / total).toInt().coerceIn(0, 100)
+                                progressBar.isIndeterminate = false
+                                progressBar.progress = pct
+                                tvStatus.text = "下载内核插件：${formatSize(done)} / ${formatSize(total)} ($pct%)"
+                            } else {
+                                progressBar.isIndeterminate = true
+                                tvStatus.text = "下载内核插件：${formatSize(done)}"
+                            }
+                        }
+                    }
+                    if (plan.fullApkSha256.isNotBlank()) {
+                        withContext(Dispatchers.Main) {
+                            progressBar.isIndeterminate = true
+                            tvStatus.text = "正在校验插件完整性..."
+                        }
+                        val actualSha = NeoPatchApplier.sha256Hex(targetApk)
+                        require(actualSha.equals(plan.fullApkSha256, ignoreCase = true)) {
+                            "插件 SHA-256 校验失败"
+                        }
+                    }
+                }
+
+                withContext(Dispatchers.Main) {
+                    progressDialog.dismiss()
+                    launchInstaller(activity, targetApk)
+                    Toast.makeText(
+                        activity,
+                        "安装完成后请重启应用以生效新内核",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            } catch (_: CancellationException) {
+                if (targetApk.exists()) targetApk.delete()
+                withContext(Dispatchers.Main) {
+                    progressDialog.dismiss()
+                    Toast.makeText(activity, "已取消更新", Toast.LENGTH_SHORT).show()
+                }
+            } catch (t: Throwable) {
+                if (targetApk.exists()) targetApk.delete()
+                withContext(Dispatchers.Main) {
+                    progressDialog.dismiss()
+                    Toast.makeText(
+                        activity,
+                        "内核更新失败：${t.message ?: "网络异常"}",
                         Toast.LENGTH_LONG
                     ).show()
                 }

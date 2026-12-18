@@ -18,13 +18,16 @@ import kotlin.math.roundToInt
 /**
  * Multi-layered translucent Liquid Glass surface with continuous opacity control (0-100%),
  * upper specular sheen, diagonal refractive rim lighting, and Matrix Mode fallback.
+ * In `flat` mode (top bar fused with the status bar) all four corners are square and the
+ * rim stroke is omitted, so the surface reads as one seamless band with no visible edges.
  */
 class LiquidGlassDrawable(
     private val context: Context,
     private val cornerDp: Float = 28f,
     private val isInnerPill: Boolean = false,
     private val isMatrixTheme: Boolean = false,
-    private val opacityPercent: Int = 80
+    private val opacityPercent: Int = 80,
+    private val flat: Boolean = false
 ) : Drawable() {
 
     private val density = context.resources.displayMetrics.density
@@ -32,12 +35,13 @@ class LiquidGlassDrawable(
     private val strokePx = (if (isInnerPill) 0.9f else 1.2f) * density
     private val isDarkUi: Boolean
         get() = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
+                Configuration.UI_MODE_NIGHT_YES
 
     private val rectF = RectF()
     private val strokeRectF = RectF()
     private val sheenRectF = RectF()
     private val clipPath = Path()
+    private val rimPath = Path()
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -82,8 +86,11 @@ class LiquidGlassDrawable(
             bounds.top + h * 0.48f
         )
 
-        clipPath.reset()
-        clipPath.addRoundRect(rectF, cornerPx, cornerPx, Path.Direction.CW)
+        val r = if (flat) 0f else cornerPx
+        buildCornerPath(clipPath, rectF, r, r, r, r)
+        val innerCorner = (cornerPx - strokePx * 0.5f).coerceAtLeast(0f)
+        val innerR = if (flat) 0f else innerCorner
+        buildCornerPath(rimPath, strokeRectF, innerR, innerR, innerR, innerR)
 
         val dark = isDarkUi
         val (fillColors, sheenColors, rimColors) = when {
@@ -103,6 +110,7 @@ class LiquidGlassDrawable(
                     Color.argb(scaleAlpha(145, 0.25f), 0, 255, 102)
                 )
             )
+
             isMatrixTheme -> Triple(
                 intArrayOf(
                     Color.argb(fillAlpha(255), 7, 30, 17),
@@ -119,6 +127,7 @@ class LiquidGlassDrawable(
                     Color.argb(scaleAlpha(175, 0.30f), 0, 255, 102)
                 )
             )
+
             dark && isInnerPill -> Triple(
                 intArrayOf(
                     Color.argb(fillAlpha(235), 42, 48, 58),
@@ -135,6 +144,7 @@ class LiquidGlassDrawable(
                     Color.argb(scaleAlpha(108, 0.28f), 255, 255, 255)
                 )
             )
+
             dark -> Triple(
                 intArrayOf(
                     Color.argb(fillAlpha(255), 30, 34, 42),
@@ -151,6 +161,7 @@ class LiquidGlassDrawable(
                     Color.argb(scaleAlpha(118, 0.30f), 255, 255, 255)
                 )
             )
+
             isInnerPill -> Triple(
                 intArrayOf(
                     Color.argb(fillAlpha(220), 234, 239, 247),
@@ -167,6 +178,7 @@ class LiquidGlassDrawable(
                     Color.argb(scaleAlpha(192, 0.30f), 255, 255, 255)
                 )
             )
+
             else -> Triple(
                 intArrayOf(
                     Color.argb(fillAlpha(255), 252, 253, 255),
@@ -216,16 +228,46 @@ class LiquidGlassDrawable(
         )
     }
 
+    /** 构建四角独立圆角的矩形路径（tl/tr/br/bl 为各角半径）；flat 模式下四角均为直角。 */
+    private fun buildCornerPath(path: Path, rect: RectF, tl: Float, tr: Float, br: Float, bl: Float) {
+        path.reset()
+        path.moveTo(rect.left + tl, rect.top)
+        path.lineTo(rect.right - tr, rect.top)
+        if (tr > 0f) path.arcTo(
+            RectF(rect.right - 2f * tr, rect.top, rect.right, rect.top + 2f * tr),
+            -90f,
+            90f
+        ) else path.lineTo(rect.right, rect.top)
+        path.lineTo(rect.right, rect.bottom - br)
+        if (br > 0f) path.arcTo(
+            RectF(rect.right - 2f * br, rect.bottom - 2f * br, rect.right, rect.bottom),
+            0f,
+            90f
+        ) else path.lineTo(rect.right, rect.bottom)
+        path.lineTo(rect.left + bl, rect.bottom)
+        if (bl > 0f) path.arcTo(
+            RectF(rect.left, rect.bottom - 2f * bl, rect.left + 2f * bl, rect.bottom),
+            90f,
+            90f
+        ) else path.lineTo(rect.left, rect.bottom)
+        path.lineTo(rect.left, rect.top + tl)
+        if (tl > 0f) path.arcTo(
+            RectF(rect.left, rect.top, rect.left + 2f * tl, rect.top + 2f * tl),
+            180f,
+            90f
+        ) else path.lineTo(rect.left, rect.top)
+        path.close()
+    }
+
     override fun draw(canvas: Canvas) {
         if (rectF.isEmpty) return
         val save = canvas.save()
         canvas.clipPath(clipPath)
-        canvas.drawRoundRect(rectF, cornerPx, cornerPx, fillPaint)
+        canvas.drawPath(clipPath, fillPaint)
         canvas.drawRect(sheenRectF, sheenPaint)
         canvas.restoreToCount(save)
 
-        val innerCorner = (cornerPx - strokePx * 0.5f).coerceAtLeast(0f)
-        canvas.drawRoundRect(strokeRectF, innerCorner, innerCorner, rimPaint)
+        if (!flat) canvas.drawPath(rimPath, rimPaint)
     }
 
     override fun setAlpha(alpha: Int) {
@@ -246,6 +288,6 @@ class LiquidGlassDrawable(
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 
     override fun getOutline(outline: android.graphics.Outline) {
-        outline.setRoundRect(bounds, cornerPx)
+        if (flat) outline.setRect(bounds) else outline.setRoundRect(bounds, cornerPx)
     }
 }

@@ -24,6 +24,7 @@ import com.neo.browser.data.UserAgentPreset
 import com.neo.browser.databinding.ActivitySettingsBinding
 import com.neo.browser.engine.EngineType
 import com.neo.browser.engine.GeckoPluginLoader
+import com.neo.browser.engine.PasskeyHookManager
 import com.neo.browser.update.OtaUpdateManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
@@ -38,6 +39,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivitySettingsBinding
     private var isDownloadingPlugin = false
+    private var isDownloadingHook = false
 
     private val pluginHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -99,6 +101,7 @@ class SettingsActivity : AppCompatActivity() {
                 binding.tvDarkWhitelistCount.text = getString(R.string.whitelist_count_fmt, s.darkModeWhitelist.size)
                 binding.swAiAutoPrompt.isChecked = s.aiAutoPromptEnabled
                 binding.swHomePillBadge.isChecked = s.showHomePillBadge
+                binding.swPasskeySupport.isChecked = s.passkeySupportEnabled
                 binding.tvLanguageValue.text = when (s.appLanguage) {
                     "en" -> getString(R.string.lang_en)
                     "zh" -> getString(R.string.lang_zh)
@@ -199,6 +202,17 @@ class SettingsActivity : AppCompatActivity() {
         binding.swHomePillBadge.setOnCheckedChangeListener { _, checked ->
             if (repo.settings.value.showHomePillBadge != checked) {
                 repo.updateSettings { it.copy(showHomePillBadge = checked) }
+            }
+        }
+        binding.swPasskeySupport.setOnCheckedChangeListener { _, checked ->
+            if (repo.settings.value.passkeySupportEnabled != checked) {
+                repo.updateSettings { it.copy(passkeySupportEnabled = checked) }
+            }
+        }
+        binding.btnPasskeyInstall.setOnClickListener { startDownloadAndInstallHook() }
+        binding.btnPasskeyUninstall.setOnClickListener {
+            if (!PasskeyHookManager.uninstallHook(this)) {
+                Toast.makeText(this, R.string.passkey_uninstall_failed, Toast.LENGTH_SHORT).show()
             }
         }
         binding.rowAppLanguage.setOnClickListener {
@@ -308,7 +322,11 @@ class SettingsActivity : AppCompatActivity() {
             val res = withContext(Dispatchers.IO) { OtaUpdateManager.checkForUpdate(this@SettingsActivity) }
             if (!isFinishing && !isDestroyed) {
                 binding.tvUpdateStatus.text = when (res) {
-                    is OtaUpdateManager.CheckResult.Available -> getString(R.string.update_available_fmt, res.plan.versionName)
+                    is OtaUpdateManager.CheckResult.Available -> getString(
+                        R.string.update_available_fmt,
+                        res.plan.versionName
+                    )
+
                     else -> getString(R.string.up_to_date)
                 }
             }
@@ -370,7 +388,11 @@ class SettingsActivity : AppCompatActivity() {
             .setPositiveButton(R.string.whitelist_add) { _, _ ->
                 val raw = input.text?.toString().orEmpty().trim()
                 if (repo.addDarkWhitelist(raw)) {
-                    Toast.makeText(this, getString(R.string.whitelist_added_fmt, repo.extractHost(raw)), Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        this,
+                        getString(R.string.whitelist_added_fmt, repo.extractHost(raw)),
+                        Toast.LENGTH_SHORT
+                    ).show()
                 } else {
                     Toast.makeText(this, R.string.whitelist_invalid, Toast.LENGTH_SHORT).show()
                 }
@@ -382,6 +404,7 @@ class SettingsActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshEngineUi(application as NeoApp)
+        updatePasskeyUi()
         val unlocked = AboutActivity.isMatrixThemeUnlocked(this)
         val vis = if (unlocked) View.VISIBLE else View.GONE
         binding.tvMatrixThemeHeader.visibility = vis
@@ -553,7 +576,8 @@ class SettingsActivity : AppCompatActivity() {
                                     withContext(Dispatchers.Main) {
                                         binding.progressEngineDownload.isIndeterminate = false
                                         binding.progressEngineDownload.progress = pct
-                                        binding.tvEngineStatus.text = getString(R.string.engine_download_progress_fmt, mbDone, mbTotal, pct)
+                                        binding.tvEngineStatus.text =
+                                            getString(R.string.engine_download_progress_fmt, mbDone, mbTotal, pct)
                                     }
                                 }
                             }
@@ -595,6 +619,54 @@ class SettingsActivity : AppCompatActivity() {
             } catch (t: Throwable) {
                 withContext(Dispatchers.Main) {
                     Toast.makeText(this@SettingsActivity, "读取 APK 失败：${t.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun updatePasskeyUi() {
+        val installed = PasskeyHookManager.isHookInstalled(this)
+        binding.tvPasskeyHookStatus.text = if (installed) {
+            getString(R.string.passkey_hook_status_installed)
+        } else {
+            getString(R.string.passkey_hook_status_missing)
+        }
+        binding.btnPasskeyUninstall.visibility = if (installed) View.VISIBLE else View.GONE
+    }
+
+    private fun startDownloadAndInstallHook() {
+        if (isDownloadingHook) return
+        isDownloadingHook = true
+        binding.btnPasskeyInstall.isEnabled = false
+        binding.btnPasskeyInstall.text = getString(R.string.downloading_ellipsis)
+        binding.tvPasskeyHookStatus.text = getString(R.string.passkey_downloading)
+        val url = PasskeyHookManager.getHookDownloadUrl(this)
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val outDir = File(cacheDir, "gms-fido-hook").apply { mkdirs() }
+                val outFile = File(outDir, "neo-gms-fido-hook.apk")
+                val req = Request.Builder().url(url).build()
+                pluginHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                    val body = resp.body ?: throw IllegalStateException("empty response")
+                    outFile.outputStream().use { output ->
+                        body.byteStream().use { input -> input.copyTo(output) }
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    isDownloadingHook = false
+                    launchApkInstaller(outFile)
+                    updatePasskeyUi()
+                }
+            } catch (t: Throwable) {
+                withContext(Dispatchers.Main) {
+                    isDownloadingHook = false
+                    updatePasskeyUi()
+                    Toast.makeText(
+                        this@SettingsActivity,
+                        getString(R.string.passkey_download_failed_fmt, t.message ?: getString(R.string.network_error)),
+                        Toast.LENGTH_LONG
+                    ).show()
                 }
             }
         }

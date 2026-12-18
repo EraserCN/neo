@@ -931,8 +931,8 @@
                     android:background="@null"
                     android:hint="@string/search_overlay_hint"
                     android:imeOptions="actionGo"
-                    android:inputType="textMultiLine|textNoSuggestions"
-                    android:maxLines="4"
+                    android:inputType="text|textNoSuggestions"
+                    android:maxLines="1"
                     android:selectAllOnFocus="true"
                     android:textColor="@color/neo_on_surface"
                     android:textSize="15sp" />

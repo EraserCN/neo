@@ -186,6 +186,22 @@
     <string name="engine_download_progress_fmt">下载中：%1$s MB / %2$s MB (%3$d%%)</string>
     <string name="engine_download_failed_fmt">下载失败：%1$s，可点击“本地安装”或长按按钮修改地址</string>
     <string name="network_error">网络异常</string>
+
+    <!-- Passkey support (GMS hook) -->
+    <string name="section_passkey">Passkey 支持</string>
+    <string name="passkey_toggle_title">启用 Passkey 支持</string>
+    <string name="passkey_hook_status_installed">GMS Hook 模块已安装</string>
+    <string name="passkey_hook_status_missing">GMS Hook 模块未安装</string>
+    <string name="passkey_install_btn">安装 / 更新 Hook</string>
+    <string name="passkey_uninstall_btn">卸载</string>
+    <string name="passkey_lsposed_note">网页 Passkey 依赖 GMS Hook 模块（需 Root + LSPosed）。安装后请在 LSPosed 中启用该模块并勾选 Google Play Services，否则不会弹出凭据窗。</string>
+    <string name="passkey_not_enabled_toast">Passkey 支持未启用：请在设置中安装并启用 GMS Hook 模块</string>
+    <string name="passkey_install_dialog_title">安装 Passkey 支持</string>
+    <string name="passkey_install_dialog_message">网页 Passkey 需要 GMS Hook 模块（需 Root + LSPosed）。点击“前往安装”打开设置页进行安装；安装后还需在 LSPosed 中启用模块并勾选 Google Play Services。</string>
+    <string name="passkey_install_dialog_go">前往安装</string>
+    <string name="passkey_downloading">正在下载 Hook 模块...</string>
+    <string name="passkey_download_failed_fmt">下载失败：%1$s</string>
+    <string name="passkey_uninstall_failed">无法调起卸载界面</string>
     <string name="whitelist_title">深色模式网页白名单</string>
     <string name="whitelist_empty_message">暂未添加任何白名单域名。\n加入白名单的网站在深色模式下将保留原始网页配色。</string>
     <string name="whitelist_add_domain">添加域名</string>

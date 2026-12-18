@@ -131,6 +131,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     private var pendingUpdatePlan: OtaUpdateManager.UpdatePlan? = null
     private var isBottomBarHidden = false
     private var isTopBarMode = false
+    private var lastStatusBarTop = 0
     private lateinit var backCallback: OnBackPressedCallback
 
     companion object {
@@ -219,7 +220,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     /**
      * Gecko 插件落后于应用版本时提示更新（每个应用版本只提示一次）。
-     * 旧插件缺少媒体同步等新内核特性，用户确认后跳转设置页复用现有下载/安装流程。
+     * 旧插件缺少媒体同步等新内核特性；确认后走 OTA 增量更新（manifest 可用时），
+     * 否则回退设置页手动下载流程。
      */
     private fun checkGeckoPluginUpdate() {
         if (GeckoPluginLoader.wasPluginUpdatePrompted(this)) return
@@ -230,9 +232,17 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             .setTitle("Gecko 内核插件可更新")
             .setMessage("检测到 Gecko 内核插件（$installedVer）落后于当前应用版本，部分新功能（如媒体播放器同步）需要更新插件后才能生效。是否现在下载更新？")
             .setPositiveButton("更新") { _, _ ->
-                val i = Intent(this, SettingsActivity::class.java)
-                i.putExtra("auto_update_plugin", true)
-                startActivity(i)
+                lifecycleScope.launch {
+                    val plan = OtaUpdateManager.fetchPluginUpdatePlan(this@MainActivity)
+                    if (plan != null) {
+                        OtaUpdateManager.startPluginUpdate(this@MainActivity, plan)
+                    } else {
+                        // manifest 不可用或无 plugin 块时回退设置页手动下载流程
+                        val i = Intent(this@MainActivity, SettingsActivity::class.java)
+                        i.putExtra("auto_update_plugin", true)
+                        startActivity(i)
+                    }
+                }
             }
             .setNegativeButton("稍后", null)
             .show()
@@ -272,7 +282,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                             }
                         }
                         if (ext != null) {
-                            Toast.makeText(this@MainActivity, "已安装 Firefox 扩展: ${ext.name}", Toast.LENGTH_LONG).show()
+                            Toast.makeText(this@MainActivity, "已安装 Firefox 扩展: ${ext.name}", Toast.LENGTH_LONG)
+                                .show()
                         }
                     }
                 } catch (e: Exception) {
@@ -286,6 +297,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     private fun setupInsets() {
         EdgeToEdgeHelper.configureSystemBars(this)
+        // 允许网页内容绘制到 contentArea 的顶部 padding 区域（状态栏后方），否则负 margin 的部分会被裁剪
+        binding.contentArea.clipToPadding = false
         val horizPad = (12 * resources.displayMetrics.density).toInt()
         val bottomPadExtra = (8 * resources.displayMetrics.density).toInt()
         val topPad8 = (8 * resources.displayMetrics.density).toInt()
@@ -293,13 +306,11 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val imeAndBars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime())
             binding.contentArea.setPadding(bars.left, bars.top, bars.right, 0)
+            lastStatusBarTop = bars.top
             if (isTopBarMode) {
-                binding.bottomBar.setPadding(
-                    bars.left + horizPad,
-                    bars.top + (4 * resources.displayMetrics.density).toInt(),
-                    bars.right + horizPad,
-                    bottomPadExtra
-                )
+                // 顶栏模式：dock 全宽贴边，玻璃面与状态栏完全融合（左右无缝隙）
+                binding.bottomBar.setPadding(0, 0, 0, bottomPadExtra)
+                applyDockTopInset(bars.top)
             } else {
                 binding.bottomBar.setPadding(
                     bars.left + horizPad,
@@ -307,7 +318,9 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     bars.right + horizPad,
                     imeAndBars.bottom + bottomPadExtra
                 )
+                applyDockTopInset(0)
             }
+            updateWebContentTopMargin()
             binding.aiSummaryOverlay.setPadding(
                 bars.left,
                 bars.top + topPad8,
@@ -315,7 +328,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 bars.bottom
             )
             binding.searchOverlay.setPadding(imeAndBars.left, imeAndBars.top, imeAndBars.right, imeAndBars.bottom)
-            val islandLp = binding.downloadIsland.layoutParams as androidx.constraintlayout.widget.ConstraintLayout.LayoutParams
+            val islandLp =
+                binding.downloadIsland.layoutParams as androidx.constraintlayout.widget.ConstraintLayout.LayoutParams
             val islandGap = (6 * resources.displayMetrics.density).toInt()
             val topMargin = if (isTopBarMode) {
                 binding.bottomBar.height + islandGap
@@ -328,6 +342,68 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             }
             insets
         }
+    }
+
+    /** 顶栏模式下把 dock 向上延伸覆盖状态栏区域（配合直角背景与状态栏合成一体）；底栏模式恢复 56dp 常规高度。 */
+    private fun applyDockTopInset(statusBarTop: Int) {
+        val d = resources.displayMetrics.density
+        val lp = binding.bottomBarDock.layoutParams as FrameLayout.LayoutParams
+        val baseH = (56 * d).toInt()
+        val targetH = if (isTopBarMode) statusBarTop + baseH else baseH
+        if (lp.height != targetH) {
+            lp.height = targetH
+            binding.bottomBarDock.layoutParams = lp
+        }
+        val padL = (10 * d).toInt()
+        val padR = (6 * d).toInt()
+        val padTop = if (isTopBarMode) statusBarTop else 0
+        binding.bottomBarDock.setPadding(padL, padTop, padR, 0)
+    }
+
+    /**
+     * 网页内容顶边位置：
+     * - 顶栏模式 + 顶栏可见：钉在 dock 底边（网页内容不得超过地址栏）；
+     * - 顶栏模式 + 顶栏隐藏：延伸到屏幕顶部（沉浸，顶栏让出的区域显示网页内容）；
+     * - 底栏模式：始终延伸到状态栏后面（顶部沉浸）。
+     * 切换时机选在顶栏遮挡/让开之际，避免可见抖动。
+     */
+    private fun updateWebContentTopMargin() {
+        val wcLp = binding.webViewContainer.layoutParams as FrameLayout.LayoutParams
+        val targetMargin = if (isTopBarMode && !isBottomBarHidden) {
+            // bottomBar 顶部内边距为 0，dock 位于 y=0，故 dock 高度即其底边的屏幕 y 坐标
+            val dockH = (binding.bottomBarDock.layoutParams as FrameLayout.LayoutParams).height
+            (dockH - lastStatusBarTop).coerceAtLeast(0)
+        } else {
+            -lastStatusBarTop
+        }
+        if (wcLp.topMargin != targetMargin) {
+            wcLp.topMargin = targetMargin
+            binding.webViewContainer.layoutParams = wcLp
+        }
+    }
+
+    /** 底栏 dock 的玻璃背景；顶栏模式下扁平化（全直角、无描边），与状态栏完全融合。 */
+    private fun applyDockGlassBackground(matrixEnabled: Boolean) {
+        binding.bottomBarDock.background = LiquidGlassDrawable(
+            this,
+            cornerDp = 28f,
+            isInnerPill = false,
+            isMatrixTheme = matrixEnabled,
+            opacityPercent = app.browserRepository.settings.value.bottomBarGlassOpacity,
+            flat = isTopBarMode
+        )
+    }
+
+    /** 地址栏胶囊的玻璃背景；顶栏模式下同样扁平化，与顶栏融为一体。 */
+    private fun applyAddressPillBackground(matrixEnabled: Boolean) {
+        binding.addressBarPill.background = LiquidGlassDrawable(
+            this,
+            cornerDp = 26f,
+            isInnerPill = true,
+            isMatrixTheme = matrixEnabled,
+            opacityPercent = app.browserRepository.settings.value.bottomBarGlassOpacity,
+            flat = isTopBarMode
+        )
     }
 
     private fun setupStartPage() {
@@ -366,7 +442,11 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             HapticHelper.tick(it)
             val next = !app.browserRepository.settings.value.adBlockEnabled
             app.browserRepository.updateSettings { s -> s.copy(adBlockEnabled = next) }
-            Toast.makeText(this, if (next) R.string.adblock_toast_on else R.string.adblock_toast_off, Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                this,
+                if (next) R.string.adblock_toast_on else R.string.adblock_toast_off,
+                Toast.LENGTH_SHORT
+            ).show()
         }
 
         binding.pillEngineBadge.setOnClickListener {
@@ -423,7 +503,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             val fallbackBarH = (76 * resources.displayMetrics.density).toInt()
             val desiredTopPad = if (isTopBarMode) {
                 (binding.bottomBar.height.takeIf { it > 0 } ?: fallbackBarH) +
-                    (8 * resources.displayMetrics.density).toInt()
+                        (8 * resources.displayMetrics.density).toInt()
             } else 0
             if (binding.startPageOverlay.paddingTop != desiredTopPad) {
                 binding.startPageOverlay.setPadding(0, desiredTopPad, 0, 0)
@@ -440,7 +520,10 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 val minGap = (16 * resources.displayMetrics.density).toInt()
                 val rawRemaining = (usableTopH - heroBottom - searchH - speedDialH - minGap * 2)
                 val topSpacerH = (rawRemaining * 0.35f).toInt()
-                    .coerceIn((16 * resources.displayMetrics.density).toInt(), (56 * resources.displayMetrics.density).toInt())
+                    .coerceIn(
+                        (16 * resources.displayMetrics.density).toInt(),
+                        (56 * resources.displayMetrics.density).toInt()
+                    )
                 val lpTop = binding.homeTopSpacer.layoutParams
                 if (kotlin.math.abs(lpTop.height - topSpacerH) > 6) {
                     lpTop.height = topSpacerH
@@ -463,9 +546,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     @SuppressLint("ClickableViewAccessibility")
     private fun setupBottomBarAndGestures() {
-        val glassOpacity = app.browserRepository.settings.value.bottomBarGlassOpacity
-        binding.bottomBarDock.background = LiquidGlassDrawable(this, cornerDp = 28f, isInnerPill = false, isMatrixTheme = false, opacityPercent = glassOpacity)
-        binding.addressBarPill.background = LiquidGlassDrawable(this, cornerDp = 26f, isInnerPill = true, isMatrixTheme = false, opacityPercent = glassOpacity)
+        applyDockGlassBackground(false)
+        applyAddressPillBackground(false)
 
         binding.btnQuickNewTab.setOnClickListener {
             HapticHelper.tick(it)
@@ -501,6 +583,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     handledGesture = false
                     true
                 }
+
                 MotionEvent.ACTION_MOVE -> {
                     if (!handledGesture) {
                         val dx = ev.rawX - downX
@@ -522,12 +605,14 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     }
                     true
                 }
+
                 MotionEvent.ACTION_UP -> {
                     if (!handledGesture) {
                         openSearchOverlay()
                     }
                     true
                 }
+
                 else -> false
             }
         }
@@ -563,11 +648,15 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 applySmartAddressTextSize(txt)
                 updateSuggestions(txt)
             }
+
             override fun afterTextChanged(s: Editable?) {}
         })
 
         binding.etSearchInput.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_SEARCH) {
+            if (actionId == EditorInfo.IME_ACTION_GO ||
+                actionId == EditorInfo.IME_ACTION_SEARCH ||
+                actionId == EditorInfo.IME_ACTION_DONE
+            ) {
                 submitSearchInput()
                 true
             } else false
@@ -725,8 +814,10 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         val url = when (engine) {
             SearchEngine.BAIDU, SearchEngine.SOGOU ->
                 "https://suggestion.baidu.com/su?wd=$encoded&action=opensearch"
+
             SearchEngine.GOOGLE ->
                 "https://suggestqueries.google.com/complete/search?client=firefox&q=$encoded"
+
             else ->
                 "https://api.bing.com/osjson.aspx?query=$encoded&market=zh-CN"
         }
@@ -794,7 +885,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 val tab = currentTab() ?: return
                 tab.setFindListener { activeOrdinal, numberOfMatches ->
                     runOnUiThread {
-                        binding.tvFindCount.text = if (numberOfMatches > 0) "${activeOrdinal + 1}/$numberOfMatches" else "0/0"
+                        binding.tvFindCount.text =
+                            if (numberOfMatches > 0) "${activeOrdinal + 1}/$numberOfMatches" else "0/0"
                     }
                 }
                 if (q.isEmpty()) {
@@ -804,6 +896,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     tab.findAllAsync(q)
                 }
             }
+
             override fun afterTextChanged(s: Editable?) {}
         })
         binding.etFindQuery.setOnEditorActionListener { _, actionId, _ ->
@@ -1027,7 +1120,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         isAiStreaming = true
         updateBackCallbackState()
 
-        val js = "(function(){return (document.title||'') + '\\n\\n' + ((document.body&&document.body.innerText)||'').slice(0,10000);})();"
+        val js =
+            "(function(){return (document.title||'') + '\\n\\n' + ((document.body&&document.body.innerText)||'').slice(0,10000);})();"
         tab.evaluateScript(js) { raw ->
             if (!isAiStreaming) return@evaluateScript
             val extracted = try {
@@ -1163,8 +1257,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         val homeVisible = binding.startPageOverlay.visibility == View.VISIBLE
         val rect = android.graphics.Rect()
         val searchVisible = homeVisible &&
-            binding.startSearchBox.getGlobalVisibleRect(rect) &&
-            rect.height() * 2 > binding.startSearchBox.height
+                binding.startSearchBox.getGlobalVisibleRect(rect) &&
+                rect.height() * 2 > binding.startSearchBox.height
         if (searchVisible) {
             binding.addressBarPill.visibility = View.GONE
             binding.homeDockActions.visibility = View.VISIBLE
@@ -1302,11 +1396,11 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         if (!::backCallback.isInitialized) return
         val tab = currentTab()
         val canHandleInApp = customView != null ||
-            binding.aiSummaryOverlay.visibility == View.VISIBLE ||
-            binding.searchOverlay.visibility == View.VISIBLE ||
-            binding.findInPageBar.visibility == View.VISIBLE ||
-            (tab != null && (!tab.isHome || tab.canGoBack)) ||
-            tabs.size > 1
+                binding.aiSummaryOverlay.visibility == View.VISIBLE ||
+                binding.searchOverlay.visibility == View.VISIBLE ||
+                binding.findInPageBar.visibility == View.VISIBLE ||
+                (tab != null && (!tab.isHome || tab.canGoBack)) ||
+                tabs.size > 1
         backCallback.isEnabled = canHandleInApp
     }
 
@@ -1328,6 +1422,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 view.layoutParams = lp
             }
         }
+
         fun scaleWidthHeight(view: View, baseW: Int, baseH: Int) {
             val lp = view.layoutParams ?: return
             val tw = dp(baseW)
@@ -1369,6 +1464,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         binding.bottomBar.translationY = 0f
         binding.bottomBar.alpha = 1f
         isBottomBarHidden = false
+        applyDockGlassBackground(settings.matrixThemeEnabled)
+        applyAddressPillBackground(settings.matrixThemeEnabled)
         binding.rootContainer.requestApplyInsets()
         syncUiToActiveTab()
     }
@@ -1430,21 +1527,9 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
         // Bottom dock & address bar (Liquid Glass + Matrix Theme adaptation)
         binding.bottomBarDock.backgroundTintList = null
-        binding.bottomBarDock.background = LiquidGlassDrawable(
-            this,
-            cornerDp = 28f,
-            isInnerPill = false,
-            isMatrixTheme = enabled,
-            opacityPercent = settings.bottomBarGlassOpacity
-        )
+        applyDockGlassBackground(enabled)
         binding.addressBarPill.backgroundTintList = null
-        binding.addressBarPill.background = LiquidGlassDrawable(
-            this,
-            cornerDp = 26f,
-            isInnerPill = true,
-            isMatrixTheme = enabled,
-            opacityPercent = settings.bottomBarGlassOpacity
-        )
+        applyAddressPillBackground(enabled)
         binding.tvAddressTitle.setTextColor(if (enabled) MatrixThemeManager.TEXT_PRIMARY else onSurface)
         val iconTint = android.content.res.ColorStateList.valueOf(
             if (enabled) MatrixThemeManager.TEXT_PRIMARY else onSurface
@@ -1476,23 +1561,47 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         binding.etSearchInput.setHintTextColor(if (enabled) MatrixThemeManager.TEXT_SECONDARY else onMuted)
 
         // Floating AI prompt, AI Siri card, Find bar & AMO banner
-        MatrixThemeManager.applyCardColors(binding.btnAiFloatingPrompt, enabled, R.drawable.bg_capsule_dock, cornerDp = 20f, strokeColor = MatrixThemeManager.BORDER_CYAN)
+        MatrixThemeManager.applyCardColors(
+            binding.btnAiFloatingPrompt,
+            enabled,
+            R.drawable.bg_capsule_dock,
+            cornerDp = 20f,
+            strokeColor = MatrixThemeManager.BORDER_CYAN
+        )
         binding.tvAiFloatingLabel.setTextColor(if (enabled) MatrixThemeManager.ACCENT_CYAN else onSurface)
 
-        MatrixThemeManager.applyCardColors(binding.aiCardSurface, enabled, R.drawable.bg_capsule_dock, cornerDp = 24f, fillColor = MatrixThemeManager.BG_CARD_ALT, strokeColor = MatrixThemeManager.BORDER_CYAN)
+        MatrixThemeManager.applyCardColors(
+            binding.aiCardSurface,
+            enabled,
+            R.drawable.bg_capsule_dock,
+            cornerDp = 24f,
+            fillColor = MatrixThemeManager.BG_CARD_ALT,
+            strokeColor = MatrixThemeManager.BORDER_CYAN
+        )
         binding.tvAiTitle.setTextColor(if (enabled) MatrixThemeManager.TEXT_PRIMARY else onSurface)
         binding.tvAiStatus.setTextColor(if (enabled) MatrixThemeManager.TEXT_SECONDARY else onMuted)
         binding.tvAiOutput.setTextColor(if (enabled) MatrixThemeManager.TEXT_PRIMARY else onSurface)
         binding.btnAiClose.imageTintList = iconTint
         if (enabled) {
-            binding.btnAiModelChip.background = MatrixThemeManager.createHudCardDrawable(this, cornerDp = 14f, fillColor = MatrixThemeManager.BG_PILL, strokeColor = MatrixThemeManager.BORDER_CYAN)
+            binding.btnAiModelChip.background = MatrixThemeManager.createHudCardDrawable(
+                this,
+                cornerDp = 14f,
+                fillColor = MatrixThemeManager.BG_PILL,
+                strokeColor = MatrixThemeManager.BORDER_CYAN
+            )
             binding.btnAiModelChip.setTextColor(MatrixThemeManager.ACCENT_CYAN)
         } else {
             binding.btnAiModelChip.background = ContextCompat.getDrawable(this, R.drawable.bg_pill)
             binding.btnAiModelChip.setTextColor(primary)
         }
 
-        MatrixThemeManager.applyCardColors(binding.findInPageBar, enabled, R.drawable.bg_capsule_dock, cornerDp = 24f, strokeColor = MatrixThemeManager.BORDER_CYAN)
+        MatrixThemeManager.applyCardColors(
+            binding.findInPageBar,
+            enabled,
+            R.drawable.bg_capsule_dock,
+            cornerDp = 24f,
+            strokeColor = MatrixThemeManager.BORDER_CYAN
+        )
         binding.etFindQuery.setTextColor(if (enabled) MatrixThemeManager.TEXT_PRIMARY else onSurface)
         binding.etFindQuery.setHintTextColor(if (enabled) MatrixThemeManager.TEXT_SECONDARY else onMuted)
         binding.tvFindCount.setTextColor(if (enabled) MatrixThemeManager.ACCENT_CYAN else onMuted)
@@ -1509,9 +1618,9 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     private fun updateMatrixGlitchState() {
         val tab = currentTab()
         val active = app.browserRepository.settings.value.matrixThemeEnabled &&
-            tab != null &&
-            !tab.isHome &&
-            (!tab.isSurfaceReadyForDisplay || tab.progress in 1..99)
+                tab != null &&
+                !tab.isHome &&
+                (!tab.isSurfaceReadyForDisplay || tab.progress in 1..99)
         binding.matrixCrtOverlay.setWebLoadingOrBlankWait(active)
     }
 
@@ -1689,9 +1798,14 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         if (binding.searchOverlay.visibility == View.VISIBLE) return
         if (visible && isBottomBarHidden) {
             isBottomBarHidden = false
-            binding.bottomBar.animate().translationY(0f).alpha(1f).setDuration(180).start()
+            binding.bottomBar.animate().translationY(0f).alpha(1f).setDuration(180).withEndAction {
+                // 顶栏完全就位后立刻把网页内容收回到顶栏下方；收回发生在顶栏遮挡之下，无可见抖动
+                if (!isBottomBarHidden) updateWebContentTopMargin()
+            }.start()
         } else if (!visible && !isBottomBarHidden) {
             isBottomBarHidden = true
+            // 顶栏隐藏时网页内容立即延伸到屏幕顶部（沉浸/透明）；延伸发生在顶栏遮挡之下，无可见抖动
+            updateWebContentTopMargin()
             val dist = binding.bottomBar.height.takeIf { it > 0 }?.toFloat() ?: 220f
             val hideDir = if (isTopBarMode) -dist else dist
             binding.bottomBar.animate().translationY(hideDir).alpha(0f).setDuration(180).start()
@@ -1708,7 +1822,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             binding.startPageOverlay.visibility = View.VISIBLE
             tab.surfaceView.visibility = View.GONE
             binding.viewAddressProgress.visibility = View.GONE
-            binding.tvAddressTitle.text = if (tab.isIncognito) getString(R.string.home_incognito_title) else getString(R.string.search_hint)
+            binding.tvAddressTitle.text =
+                if (tab.isIncognito) getString(R.string.home_incognito_title) else getString(R.string.search_hint)
         } else {
             binding.startPageOverlay.visibility = View.GONE
             tab.surfaceView.visibility = if (tab.isSurfaceReadyForDisplay) View.VISIBLE else View.INVISIBLE
@@ -1790,6 +1905,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     }
                     false
                 }
+
                 MotionEvent.ACTION_MOVE -> {
                     if (edgeMode != 0) {
                         val dx = ev.rawX - startX
@@ -1815,6 +1931,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     }
                     false
                 }
+
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     val dx = ev.rawX - startX
                     binding.tvEdgeSwipeHint.visibility = View.GONE
@@ -1834,6 +1951,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     edgeMode = 0
                     triggered
                 }
+
                 else -> false
             }
         }
@@ -1915,7 +2033,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 val t = tabs[position]
                 val cb = holder.b
                 val isActive = (position == activeTabIndex)
-                val pageName = t.title.takeIf { it.isNotBlank() } ?: if (t.isHome) getString(R.string.tab_fallback_home) else getString(R.string.tab_fallback_page)
+                val pageName = t.title.takeIf { it.isNotBlank() }
+                    ?: if (t.isHome) getString(R.string.tab_fallback_home) else getString(R.string.tab_fallback_page)
                 cb.tvTabTitle.text = pageName
                 cb.tvTabTypeBadge.visibility = if (t.isIncognito) View.VISIBLE else View.GONE
                 cb.tvTabActiveDot.visibility = if (isActive && !t.isIncognito) View.VISIBLE else View.GONE
@@ -1932,7 +2051,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     cb.tvTabTitle.setTextColor(
                         if (isActive) MatrixThemeManager.ACCENT_CYAN else MatrixThemeManager.TEXT_PRIMARY
                     )
-                    cb.btnCloseTab.imageTintList = android.content.res.ColorStateList.valueOf(MatrixThemeManager.TEXT_SECONDARY)
+                    cb.btnCloseTab.imageTintList =
+                        android.content.res.ColorStateList.valueOf(MatrixThemeManager.TEXT_SECONDARY)
                     cb.tabThumbFrame.background = MatrixThemeManager.createHudCardDrawable(
                         this@MainActivity,
                         cornerDp = 12f,
@@ -2297,7 +2417,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             itemBinding.ivMenuItemIcon.setImageResource(entry.iconRes)
             if (matrix) {
                 itemBinding.tvMenuItemTitle.setTextColor(MatrixThemeManager.TEXT_PRIMARY)
-                itemBinding.ivMenuItemIcon.imageTintList = android.content.res.ColorStateList.valueOf(MatrixThemeManager.ACCENT_CYAN)
+                itemBinding.ivMenuItemIcon.imageTintList =
+                    android.content.res.ColorStateList.valueOf(MatrixThemeManager.ACCENT_CYAN)
             }
             if (!entry.badge.isNullOrBlank()) {
                 itemBinding.tvMenuItemBadge.visibility = View.VISIBLE
@@ -2451,8 +2572,10 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                             nameObj.isJsonPrimitive -> nameObj.asString
                             nameObj.isJsonObject -> {
                                 val obj = nameObj.asJsonObject
-                                obj.get("zh-CN")?.asString ?: obj.get("en-US")?.asString ?: obj.entrySet().firstOrNull()?.value?.asString ?: slug
+                                obj.get("zh-CN")?.asString ?: obj.get("en-US")?.asString ?: obj.entrySet()
+                                    .firstOrNull()?.value?.asString ?: slug
                             }
+
                             else -> slug
                         }
                         val xpiUrl = json.getAsJsonObject("current_version")
@@ -2495,10 +2618,15 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                         tmpFile.delete()
                         runOnUiThread {
                             if (ok) {
-                                Toast.makeText(this@MainActivity, "GeckoView 扩展安装成功: ${msg ?: ""}", Toast.LENGTH_LONG).show()
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "GeckoView 扩展安装成功: ${msg ?: ""}",
+                                    Toast.LENGTH_LONG
+                                ).show()
                                 currentTab()?.reload()
                             } else {
-                                Toast.makeText(this@MainActivity, "安装失败: ${msg ?: "未知错误"}", Toast.LENGTH_LONG).show()
+                                Toast.makeText(this@MainActivity, "安装失败: ${msg ?: "未知错误"}", Toast.LENGTH_LONG)
+                                    .show()
                             }
                         }
                     }
@@ -2948,7 +3076,13 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         }
     }
 
-    override fun onTabMediaStateChanged(tabId: Int, playing: Boolean, title: String?, artist: String?, durationMs: Long) {
+    override fun onTabMediaStateChanged(
+        tabId: Int,
+        playing: Boolean,
+        title: String?,
+        artist: String?,
+        durationMs: Long
+    ) {
         val tab = tabs.firstOrNull { it.id == tabId } ?: return
         if (playing) {
             ensureSystemMediaSession(tabId)
@@ -3289,7 +3423,11 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     b.tvDialBadge.visibility = View.VISIBLE
                     b.tvDialBadge.text = item.badgeText
                     b.tvDialBadge.setTextColor(Color.WHITE)
-                    val bgColor = try { Color.parseColor(item.colorHex) } catch (_: Exception) { Color.parseColor("#2563EB") }
+                    val bgColor = try {
+                        Color.parseColor(item.colorHex)
+                    } catch (_: Exception) {
+                        Color.parseColor("#2563EB")
+                    }
                     b.tvDialBadge.background = GradientDrawable().apply {
                         shape = GradientDrawable.RECTANGLE
                         cornerRadius = 16 * resources.displayMetrics.density
@@ -3356,7 +3494,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             holder.b.tvSuggestTitle.text = row.title
             // 搜索建议与直达操作不展示网址（直达项标题中已包含网址/查询内容）
             val hideUrl = row.kind == SuggestionKind.ONLINE_SEARCH ||
-                row.kind == SuggestionKind.DIRECT_ACTION
+                    row.kind == SuggestionKind.DIRECT_ACTION
             holder.b.tvSuggestUrl.text = row.url
             holder.b.tvSuggestUrl.visibility = if (hideUrl) View.GONE else View.VISIBLE
             holder.b.ivSuggestIcon.setImageResource(

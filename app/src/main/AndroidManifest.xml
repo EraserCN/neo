@@ -15,6 +15,7 @@
 
     <queries>
         <package android:name="com.neo.browser.gecko" />
+        <package android:name="com.neo.tools.gmsfidohook" />
     </queries>
 
     <application
@@ -88,6 +89,13 @@
             android:name=".ui.ChangelogActivity"
             android:exported="false"
             android:label="版本特性" />
+
+        <activity
+            android:name=".ui.GeckoWebAuthnActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.NeoBrowser.Transparent" />
 
         <service
             android:name=".download.DownloadService"

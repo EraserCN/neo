@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Static Xposed/LSPosed scope: the hook only runs inside GMS -->
+    <string-array name="xposedscope">
+        <item>com.google.android.gms</item>
+    </string-array>
+</resources>

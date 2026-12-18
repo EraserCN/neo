@@ -296,7 +296,11 @@ class GeckoTabSurface(
                 }
             }
 
-            override fun onMetadata(session: GeckoSession, mediaSession: MediaSession, metadata: MediaSession.Metadata) {
+            override fun onMetadata(
+                session: GeckoSession,
+                mediaSession: MediaSession,
+                metadata: MediaSession.Metadata
+            ) {
                 gvMediaTitle = metadata.title
                 gvMediaArtist = metadata.artist
                 pushMediaState()
@@ -318,7 +322,11 @@ class GeckoTabSurface(
                 pushMediaState()
             }
 
-            override fun onPositionState(session: GeckoSession, mediaSession: MediaSession, positionState: MediaSession.PositionState) {
+            override fun onPositionState(
+                session: GeckoSession,
+                mediaSession: MediaSession,
+                positionState: MediaSession.PositionState
+            ) {
                 // 仅缓存时长供系统媒体元数据使用；播放位置由系统自行插值，不逐秒回调
                 if (positionState.duration > 0) {
                     gvMediaDurationMs = (positionState.duration * 1000).toLong()
@@ -348,7 +356,7 @@ class GeckoTabSurface(
             if (!cookieMigratedOrigins.add(authority)) return
             val cookieStr = android.webkit.CookieManager.getInstance().getCookie(url)
             if (cookieStr.isNullOrBlank()) return
-            val js = StringBuilder("javascript:")
+            val js = StringBuilder()
             var count = 0
             for (pair in cookieStr.split(";")) {
                 if (count >= 40) break
@@ -361,7 +369,12 @@ class GeckoTabSurface(
                     .append(";}catch(e){}")
             }
             if (count > 0) {
-                session.loadUri(js.toString())
+                // The IIFE wrapper is essential: a bare javascript: URL renders the
+                // script's completion value as the page body, and the completion
+                // value of try{document.cookie="x"} is the assigned cookie string —
+                // which replaced the whole page with raw cookie text on first visit.
+                // The IIFE completes with undefined, leaving the page untouched.
+                session.loadUri("javascript:(function(){$js})()")
             }
         } catch (_: Exception) {
         }
@@ -446,7 +459,7 @@ class GeckoTabSurface(
 
     override fun findNext(forward: Boolean) {
         val flags = GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL or
-            if (forward) 0 else GeckoSession.FINDER_FIND_BACKWARDS
+                if (forward) 0 else GeckoSession.FINDER_FIND_BACKWARDS
         session.finder.find(null, flags).accept({ res ->
             geckoView.post {
                 if (res != null) {

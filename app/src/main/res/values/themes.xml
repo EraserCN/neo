@@ -16,6 +16,18 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 
+    <!-- Transparent host activity for GMS credential PendingIntents (GeckoView WebAuthn).
+         Must stay Material-based: MaterialAlertDialogBuilder throws
+         "The style on this component requires your app theme to be Theme.AppCompat"
+         when hosted by a plain platform theme like Theme.Translucent.NoTitleBar. -->
+    <style name="Theme.NeoBrowser.Transparent" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+
     <!-- Bluepill (System WebView) engine accent overlay: swaps the red accent for blue.
          Applied per-activity in onCreate; Matrix Mode keeps its own palette. -->
     <style name="ThemeOverlay.Neo.BluePill" parent="">

@@ -26,8 +26,18 @@ class ChangelogActivity : AppCompatActivity() {
 
     private val releaseHistory = listOf(
         ReleaseNote(
-            version = "v1.0.11",
+            version = "v1.0.12",
             tag = "当前版本",
+            items = listOf(
+                "新增 Passkey（通行密钥）支持：借助 Google Play 服务完成通行密钥登录与创建，需安装可选的 GMS FIDO 模块（LSPosed 环境）；设置页提供一键安装、开关与卸载，首次遇到通行密钥网站会引导安装，未启用时给出友好提示而非闪退",
+                "Gecko 内核插件接入 OTA 增量更新：插件升级改用增量补丁（约 80MB 全量降至数 MB），自动校验完整性，失败时回退完整包",
+                "顶栏模式体验优化：地址栏底座与状态栏完全融合（直角、无描边、全宽）；网页内容不再超出地址栏，顶栏隐藏时网页延伸至屏幕顶部、顶栏显示时立即收回其下方",
+                "修复 Gecko 内核首次访问部分网站时页面被显示为一串 Cookie 字符的问题"
+            )
+        ),
+        ReleaseNote(
+            version = "v1.0.11",
+            tag = "扩展兼容与画中画",
             items = listOf(
                 "新增 AdGuard 等扩展的 GeckoView 内核自动兼容补丁：安装 .xpi 前自动注入兼容垫片（webRequest 事件注册包装与 tabs.create 兜底），并写入签名校验绕过配置，广告拦截类扩展在 Redpill 内核下稳定工作",
                 "新增画中画（PiP）：网页视频播放中按 Home / 多任务键自动进入悬浮小窗，纯音频不触发",
@@ -156,7 +166,8 @@ class ChangelogActivity : AppCompatActivity() {
         val matrixEnabled = (application as NeoApp).browserRepository.settings.value.matrixThemeEnabled
         val versionHeaders = populateNotes(matrixEnabled)
         MatrixThemeManager.applySubActivityTheme(binding.root, matrixEnabled, binding.toolbar)
-        val accent = if (matrixEnabled) MatrixThemeManager.ACCENT_CYAN else ContextCompat.getColor(this, R.color.neo_primary)
+        val accent =
+            if (matrixEnabled) MatrixThemeManager.ACCENT_CYAN else ContextCompat.getColor(this, R.color.neo_primary)
         versionHeaders.forEach { it.setTextColor(accent) }
     }
 
@@ -166,10 +177,16 @@ class ChangelogActivity : AppCompatActivity() {
         val pad16 = (16 * d).toInt()
         val gap14 = (14 * d).toInt()
         val gap6 = (6 * d).toInt()
-        val primaryColor = if (matrixEnabled) MatrixThemeManager.ACCENT_CYAN else ContextCompat.getColor(this, R.color.neo_primary)
-        val titleColor = if (matrixEnabled) MatrixThemeManager.TEXT_PRIMARY else ContextCompat.getColor(this, R.color.neo_on_surface)
-        val mutedColor = if (matrixEnabled) MatrixThemeManager.TEXT_SECONDARY else ContextCompat.getColor(this, R.color.neo_on_surface_muted)
-        val dividerColor = if (matrixEnabled) MatrixThemeManager.DIVIDER else ContextCompat.getColor(this, R.color.neo_divider)
+        val primaryColor =
+            if (matrixEnabled) MatrixThemeManager.ACCENT_CYAN else ContextCompat.getColor(this, R.color.neo_primary)
+        val titleColor =
+            if (matrixEnabled) MatrixThemeManager.TEXT_PRIMARY else ContextCompat.getColor(this, R.color.neo_on_surface)
+        val mutedColor = if (matrixEnabled) MatrixThemeManager.TEXT_SECONDARY else ContextCompat.getColor(
+            this,
+            R.color.neo_on_surface_muted
+        )
+        val dividerColor =
+            if (matrixEnabled) MatrixThemeManager.DIVIDER else ContextCompat.getColor(this, R.color.neo_divider)
 
         releaseHistory.forEachIndexed { idx, note ->
             val card = LinearLayout(this).apply {

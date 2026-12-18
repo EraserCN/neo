@@ -16,8 +16,9 @@ android {
         applicationId = "com.neo.browser"
         minSdk = 27
         targetSdk = 35
-        versionCode = 12
-        versionName = "1.0.11"
+        versionCode = 13
+        versionName = "1.0.12"
+
 
         val buildTime = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.CHINA).format(Date())
         buildConfigField("String", "BUILD_TIME", "\"$buildTime\"")
@@ -87,9 +88,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.code.gson:gson:2.11.0")
-    // Provides @integer/google_play_services_version required by the GMS meta-data in
-    // AndroidManifest (GeckoView WebAuthn / Credential Manager bridge checks it at runtime).
-    implementation("com.google.android.gms:play-services-base:18.4.0")
 
     testImplementation("junit:junit:4.13.2")
 }
