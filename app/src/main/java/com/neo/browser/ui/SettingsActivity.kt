@@ -224,6 +224,9 @@ class SettingsActivity : AppCompatActivity() {
                 card.addView(row, idx + 1)
             }
         }
+        if (!repo.settings.value.matrixThemeEnabled) {
+            applyAccentToSwitches(binding.root, ThemeAccentHelper.resolveAccentColor(this, app))
+        }
         binding.swEdgeSwipe.setOnCheckedChangeListener { _, checked ->
             repo.updateSettings { it.copy(edgeSwipeNavigation = checked) }
         }
@@ -532,6 +535,23 @@ class SettingsActivity : AppCompatActivity() {
             }
             .setNegativeButton(R.string.cancel, null)
             .show()
+    }
+
+    private fun applyAccentToSwitches(view: android.view.View, accent: Int) {
+        if (view is com.google.android.material.materialswitch.MaterialSwitch) {
+            val states = arrayOf(
+                intArrayOf(android.R.attr.state_checked),
+                intArrayOf(-android.R.attr.state_checked)
+            )
+            val colors = intArrayOf(accent, android.graphics.Color.parseColor("#E5E7EB"))
+            view.trackTintList = android.content.res.ColorStateList(states, colors)
+            return
+        }
+        if (view is android.view.ViewGroup) {
+            for (i in 0 until view.childCount) {
+                applyAccentToSwitches(view.getChildAt(i), accent)
+            }
+        }
     }
 
     override fun onResume() {
