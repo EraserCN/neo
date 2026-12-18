@@ -26,8 +26,18 @@ class ChangelogActivity : AppCompatActivity() {
 
     private val releaseHistory = listOf(
         ReleaseNote(
-            version = "v1.0.10",
+            version = "v1.0.11",
             tag = "当前版本",
+            items = listOf(
+                "新增 AdGuard 等扩展的 GeckoView 内核自动兼容补丁：安装 .xpi 前自动注入兼容垫片（webRequest 事件注册包装与 tabs.create 兜底），并写入签名校验绕过配置，广告拦截类扩展在 Redpill 内核下稳定工作",
+                "新增画中画（PiP）：网页视频播放中按 Home / 多任务键自动进入悬浮小窗，纯音频不触发",
+                "扩展系统增强：新增 webRequest 阻塞拦截管线与扩展桥接脚本升级，修复扩展弹窗、选项页与卸载相关问题",
+                "新增 Gecko 内核插件版本落后检测：插件版本低于主应用时提示更新"
+            )
+        ),
+        ReleaseNote(
+            version = "v1.0.10",
+            tag = "顶栏与媒体同步",
             items = listOf(
                 "新增设置项「底栏移到顶部」：开启后地址栏与底部按钮组移至顶部悬浮显示（类 Chrome 风格），滚动网页时自动隐藏、上滑唤出",
                 "新增媒体播放器同步系统：网页视频/音频播放状态自动同步到系统媒体会话，通知栏与锁屏可直接控制播放/暂停/定位，双内核均支持",
