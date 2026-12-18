@@ -28,6 +28,12 @@
         android:theme="@style/Theme.NeoBrowser"
         android:usesCleartextTraffic="true">
 
+        <!-- Required by Google Play Services clients: GeckoView's WebAuthn / Credential
+             Manager bridge (WebAuthnTokenManager) fails without this declaration. -->
+        <meta-data
+            android:name="com.google.android.gms.version"
+            android:value="@integer/google_play_services_version" />
+
         <activity
             android:name=".ui.MainActivity"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|screenLayout"

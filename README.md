@@ -44,6 +44,10 @@
   <img src="docs/screenshots/extensions.png" width="23%" alt="扩展管理" />
 </p>
 
+## 已知限制
+
+- **网页 Passkey / 通行密钥**：Android 网页 Passkey 依赖 Google Play Services 的浏览器证书白名单，neo 的签名证书暂不在白名单内，因此双内核下均无法弹出平台认证器凭据窗（Firefox / Chrome 等白名单浏览器不受影响）。
+
 ## 下载安装
 
 前往 [Releases](https://github.com/EraserCN/neo/releases/latest) 获取最新安装包（支持 Android 8.1 及以上设备）。
