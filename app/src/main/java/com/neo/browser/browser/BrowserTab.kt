@@ -55,11 +55,11 @@ interface TabCallbacks {
 }
 
 class BrowserTab(
-    context: Context,
+    private val context: Context,
     val id: Int = nextTabId.getAndIncrement(),
     val isIncognito: Boolean = false,
     private val extensionManager: ExtensionManager,
-    geckoRuntime: GeckoEngineRuntime?,
+    private val geckoRuntime: GeckoEngineRuntime?,
     private val callbacks: TabCallbacks
 ) {
     companion object {
@@ -89,6 +89,11 @@ class BrowserTab(
     var isDesktopUaOverride: Boolean? = null
     var themeColor: Int = 0
         private set
+    var lastActiveAtMs: Long = System.currentTimeMillis()
+    var hasActiveMedia: Boolean = false
+    var isHibernated: Boolean = false
+        private set
+    private var pendingRestoreUrl: String? = null
 
     /**
      * 是否为当前前台标签页。后台标签页加载完成时不得将自身 surfaceView
@@ -231,11 +236,15 @@ class BrowserTab(
         }
 
         override fun onMediaSessionEvent(playing: Boolean, title: String?, artist: String?, durationMs: Long) {
+            hasActiveMedia = playing
             callbacks.onTabMediaStateChanged(id, playing, title, artist, durationMs)
         }
     }
 
-    val surface: EngineTabSurface = if (geckoRuntime != null) {
+    var surface: EngineTabSurface = createSurface()
+        private set
+
+    private fun createSurface(): EngineTabSurface = if (geckoRuntime != null) {
         geckoRuntime.createTabSurface(context, isIncognito, engineCallbacks)
     } else {
         WebViewTabSurface(
@@ -384,6 +393,46 @@ class BrowserTab(
         val bmp = surface.captureThumbnail(maxWidth)
         if (bmp != null) {
             lastThumbnail = bmp
+            return
+        }
+        captureGeckoPixelsAsync(surfaceView, maxWidth) { gBmp ->
+            if (gBmp != null) {
+                lastThumbnail = gBmp
+            }
+        }
+    }
+
+    private fun captureGeckoPixelsAsync(view: View, maxWidth: Int, callback: (Bitmap?) -> Unit) {
+        try {
+            val captureMethod = view.javaClass.getMethod("capturePixels")
+            val geckoResult = captureMethod.invoke(view) ?: return
+            val consumerClass = Class.forName("org.mozilla.geckoview.GeckoResult\$Consumer")
+            val acceptMethod = geckoResult.javaClass.getMethod("accept", consumerClass)
+            val consumer = java.lang.reflect.Proxy.newProxyInstance(
+                view.javaClass.classLoader,
+                arrayOf(consumerClass)
+            ) { _, method, args ->
+                if (method.name == "accept") {
+                    val raw = args?.firstOrNull() as? Bitmap
+                    if (raw != null && raw.width > 0 && raw.height > 0) {
+                        val scaled = if (raw.width <= maxWidth) {
+                            raw
+                        } else {
+                            val h = (raw.height.toFloat() * maxWidth / raw.width).toInt().coerceAtLeast(1)
+                            Bitmap.createScaledBitmap(raw, maxWidth, h, true).also {
+                                if (it !== raw) raw.recycle()
+                            }
+                        }
+                        callback(scaled)
+                    } else {
+                        callback(null)
+                    }
+                }
+                null
+            }
+            acceptMethod.invoke(geckoResult, consumer)
+        } catch (_: Throwable) {
+            // 非 GeckoView 或未就绪时忽略
         }
     }
 
@@ -395,7 +444,140 @@ class BrowserTab(
         surface.evaluateJavascript(js, null)
     }
 
+    fun setBackgrounded(backgrounded: Boolean) {
+        if (isHibernated) return
+        val v = surfaceView
+        if (v is android.webkit.WebView) {
+            if (backgrounded) v.onPause() else v.onResume()
+        } else {
+            // GeckoView: 反射调用 session.setActive(!backgrounded) 节流后台 JS 定时器与合成器
+            runCatching {
+                val session = v.javaClass.getMethod("getSession").invoke(v) ?: return
+                session.javaClass.getMethod("setActive", Boolean::class.javaPrimitiveType)
+                    .invoke(session, !backgrounded)
+            }
+        }
+    }
+
+    /**
+     * 在内存吃紧时释放内存中的缩略图 Bitmap（若存储可用则先落盘缓存）。
+     */
+    fun trimThumbnailMemory() {
+        val bmp = lastThumbnail ?: return
+        if (!isIncognito && context.filesDir.usableSpace > 16L * 1024 * 1024) {
+            runCatching {
+                val thumbFile = java.io.File(java.io.File(context.filesDir, "tab_state_cache"), "thumb_${id}.jpg")
+                thumbFile.parentFile?.mkdirs()
+                thumbFile.outputStream().use { out ->
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 75, out)
+                }
+            }
+        }
+        lastThumbnail = null
+    }
+
+    fun getOrRestoreThumbnail(): Bitmap? {
+        lastThumbnail?.let { return it }
+        val thumbFile = java.io.File(java.io.File(context.filesDir, "tab_state_cache"), "thumb_${id}.jpg")
+        if (thumbFile.exists()) {
+            val decoded = runCatching {
+                android.graphics.BitmapFactory.decodeFile(thumbFile.absolutePath)
+            }.getOrNull()
+            if (decoded != null) {
+                lastThumbnail = decoded
+                return decoded
+            }
+        }
+        return null
+    }
+
+    private fun tabCacheFile(): java.io.File =
+        java.io.File(java.io.File(context.filesDir, "tab_state_cache"), "tab_${id}.bin")
+
+    /**
+     * 商业浏览器后台标签页休眠（Tab Discard）：
+     * 释放底层渲染器（WebView / GeckoSession）以回收 50-150MB+ 内存，
+     * 在存储空间可用（>32MB）时将页面状态持久化到磁盘，切回时优先从磁盘恢复。
+     */
+    fun hibernate(): Boolean {
+        if (isHibernated || isHome || currentUrl.isBlank()) return false
+        pendingRestoreUrl = currentUrl
+        if (!isIncognito && context.filesDir.usableSpace > 32L * 1024 * 1024) {
+            val wv = surfaceView as? android.webkit.WebView
+            if (wv != null) {
+                runCatching {
+                    val bundle = android.os.Bundle()
+                    if (wv.saveState(bundle) != null) {
+                        val parcel = android.os.Parcel.obtain()
+                        try {
+                            bundle.writeToParcel(parcel, 0)
+                            val bytes = parcel.marshall()
+                            val file = tabCacheFile()
+                            file.parentFile?.mkdirs()
+                            file.writeBytes(bytes)
+                        } finally {
+                            parcel.recycle()
+                        }
+                    }
+                }
+            }
+        }
+        isHibernated = true
+        isSurfaceReadyForDisplay = false
+        (surfaceView.parent as? android.view.ViewGroup)?.removeView(surfaceView)
+        runCatching { surface.destroy() }
+        return true
+    }
+
+    fun wakeIfNeeded(
+        attachView: (View) -> Unit,
+        settings: BrowserSettings
+    ): Boolean {
+        if (!isHibernated) return false
+        isHibernated = false
+        val newSurface = createSurface()
+        surface = newSurface
+        attachView(newSurface.view)
+        applySettings(settings)
+        val url = pendingRestoreUrl
+        pendingRestoreUrl = null
+
+        var restoredFromDisk = false
+        val cacheFile = tabCacheFile()
+        if (cacheFile.exists()) {
+            val wv = newSurface.view as? android.webkit.WebView
+            if (wv != null) {
+                runCatching {
+                    val bytes = cacheFile.readBytes()
+                    val parcel = android.os.Parcel.obtain()
+                    try {
+                        parcel.unmarshall(bytes, 0, bytes.size)
+                        parcel.setDataPosition(0)
+                        val bundle = android.os.Bundle.CREATOR.createFromParcel(parcel)
+                        if (wv.restoreState(bundle) != null) {
+                            restoredFromDisk = true
+                            isHome = false
+                            isSurfaceReadyForDisplay = true
+                        }
+                    } finally {
+                        parcel.recycle()
+                    }
+                }
+            }
+            runCatching { cacheFile.delete() }
+        }
+
+        if (!restoredFromDisk && !url.isNullOrBlank()) {
+            loadUrl(url)
+        }
+        return true
+    }
+
     fun destroy() {
-        surface.destroy()
+        runCatching { tabCacheFile().delete() }
+        runCatching {
+            java.io.File(java.io.File(context.filesDir, "tab_state_cache"), "thumb_${id}.jpg").delete()
+        }
+        runCatching { surface.destroy() }
     }
 }

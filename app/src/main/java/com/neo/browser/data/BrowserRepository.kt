@@ -283,19 +283,21 @@ class BrowserRepository(context: Context) {
         }
     }
 
-    fun clearHistory(todayOnly: Boolean = false) {
+    fun clearHistory(todayOnly: Boolean = false, sinceMs: Long? = null) {
         synchronized(lock) {
-            val updated = if (todayOnly) {
-                val cal = java.util.Calendar.getInstance().apply {
-                    set(java.util.Calendar.HOUR_OF_DAY, 0)
-                    set(java.util.Calendar.MINUTE, 0)
-                    set(java.util.Calendar.SECOND, 0)
-                    set(java.util.Calendar.MILLISECOND, 0)
+            val updated = when {
+                sinceMs != null -> _history.value.filter { it.visitedAt < sinceMs }
+                todayOnly -> {
+                    val cal = java.util.Calendar.getInstance().apply {
+                        set(java.util.Calendar.HOUR_OF_DAY, 0)
+                        set(java.util.Calendar.MINUTE, 0)
+                        set(java.util.Calendar.SECOND, 0)
+                        set(java.util.Calendar.MILLISECOND, 0)
+                    }
+                    val startOfToday = cal.timeInMillis
+                    _history.value.filter { it.visitedAt < startOfToday }
                 }
-                val startOfToday = cal.timeInMillis
-                _history.value.filter { it.visitedAt < startOfToday }
-            } else {
-                emptyList()
+                else -> emptyList()
             }
             _history.value = updated
             writeJson(historyFile, updated)

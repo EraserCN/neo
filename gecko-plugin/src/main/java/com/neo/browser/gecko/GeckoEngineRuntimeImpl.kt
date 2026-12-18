@@ -108,11 +108,30 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime {
             }
         })
 
-        // Refresh installed WebExtensions list
+        // Refresh installed WebExtensions list and auto-install embedded AdGuard
         rt.webExtensionController.list().accept({ exts ->
             activeExtensions.clear()
             exts?.forEach { ext ->
                 activeExtensions[ext.id] = ext
+            }
+            if (exts.orEmpty().none { it.id.contains("adguard", ignoreCase = true) }) {
+                Thread {
+                    try {
+                        val cacheXpi = File(appContext.cacheDir, "adguard-adblocker.xpi")
+                        if (!cacheXpi.exists()) {
+                            appContext.assets.open("extensions/adguard-adblocker.xpi").use { input ->
+                                cacheXpi.outputStream().use { output -> input.copyTo(output) }
+                            }
+                        }
+                        if (cacheXpi.exists()) {
+                            installXpiFile(cacheXpi) { ok, name ->
+                                Log.i(TAG, "embedded adguard install ok=$ok name=$name")
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "embedded adguard install failed", t)
+                    }
+                }.start()
             }
         }, { })
     }

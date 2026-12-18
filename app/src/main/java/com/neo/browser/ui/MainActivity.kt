@@ -63,7 +63,6 @@ import com.neo.browser.NeoApp
 import com.neo.browser.R
 import com.neo.browser.ai.AiSummarizerClient
 import com.neo.browser.browser.BrowserTab
-import com.neo.browser.browser.BuiltinAdExtension
 import com.neo.browser.browser.DarkReaderEngine
 import com.neo.browser.browser.DeepAdFilter
 import com.neo.browser.browser.TabCallbacks
@@ -179,8 +178,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         ThemeAccentHelper.applyEngineAccentTheme(this)
         enableEdgeToEdge()
         app = application as NeoApp
-        blockedAdsCount = app.browserRepository.settings.value.blockedAdsTotal
-        ensureGeckoAdGuard()
+        com.neo.browser.browser.AdBlocker.init(this)
         if (AppLockManager.needsDataRecovery(this)) {
             recoverSealedData()
             return
@@ -279,6 +277,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     override fun onResume() {
         super.onResume()
+        currentTab()?.setBackgrounded(false)
         checkGeckoPluginUpdate()
     }
 
@@ -754,12 +753,33 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         var downX = 0f
         var downY = 0f
         var handledGesture = false
+        val longPressRunnable = Runnable {
+            if (!handledGesture && app.browserRepository.settings.value.circleToSearchEnabled) {
+                handledGesture = true
+                binding.addressBarPill.animate()
+                    .scaleX(1f).scaleY(1f)
+                    .setDuration(220)
+                    .setInterpolator(android.view.animation.OvershootInterpolator(2.2f))
+                    .start()
+                HapticHelper.confirm(binding.addressBarPill)
+                startCircleToSearch()
+            }
+        }
         binding.addressBarPill.setOnTouchListener { _, ev ->
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = ev.rawX
                     downY = ev.rawY
                     handledGesture = false
+                    binding.addressBarPill.animate()
+                        .scaleX(0.94f).scaleY(0.94f)
+                        .setDuration(140)
+                        .start()
+                    binding.addressBarPill.removeCallbacks(longPressRunnable)
+                    binding.addressBarPill.postDelayed(
+                        longPressRunnable,
+                        ViewConfiguration.getLongPressTimeout().toLong()
+                    )
                     true
                 }
 
@@ -767,6 +787,10 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     if (!handledGesture) {
                         val dx = ev.rawX - downX
                         val dy = ev.rawY - downY
+                        if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
+                            binding.addressBarPill.removeCallbacks(longPressRunnable)
+                            binding.addressBarPill.animate().scaleX(1f).scaleY(1f).setDuration(150).start()
+                        }
                         if (abs(dx) > touchSlop * 3 && abs(dx) > abs(dy) * 1.5f) {
                             handledGesture = true
                             if (dx < 0 && activeTabIndex < tabs.size - 1) {
@@ -786,10 +810,26 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 }
 
                 MotionEvent.ACTION_UP -> {
+                    binding.addressBarPill.removeCallbacks(longPressRunnable)
+                    binding.addressBarPill.animate()
+                        .scaleX(1f).scaleY(1f)
+                        .setDuration(220)
+                        .setInterpolator(android.view.animation.OvershootInterpolator(2.2f))
+                        .start()
                     if (!handledGesture) {
                         openSearchOverlay()
                     }
                     true
+                }
+
+                MotionEvent.ACTION_CANCEL -> {
+                    binding.addressBarPill.removeCallbacks(longPressRunnable)
+                    binding.addressBarPill.animate()
+                        .scaleX(1f).scaleY(1f)
+                        .setDuration(200)
+                        .setInterpolator(android.view.animation.OvershootInterpolator(2.0f))
+                        .start()
+                    false
                 }
 
                 else -> false
@@ -1826,7 +1866,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 applyMatrixTheme(settings)
                 applyDockButtonScale(settings)
                 applyTopBarMode(settings)
-                BuiltinAdExtension.sync(this@MainActivity, app.geckoRuntime, settings)
+                syncGeckoAdGuardToggle(settings.adBlockEnabled)
             }
         }
         lifecycleScope.launch {
@@ -1948,15 +1988,19 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         scheduleTabSessionSave()
         currentTab()?.refreshThumbnail()
         activeTabIndex = index
+        val active = tabs[index]
+        active.lastActiveAtMs = System.currentTimeMillis()
+        wakeTabIfNeeded(active)
         tabs.forEachIndexed { i, tab ->
             tab.isActiveTab = (i == index)
+            tab.setBackgrounded(i != index)
             tab.surfaceView.visibility = when {
                 i != index || tab.isHome -> View.GONE
                 tab.isSurfaceReadyForDisplay -> View.VISIBLE
                 else -> View.INVISIBLE
             }
         }
-        val active = tabs[index]
+        enforceTabMemoryBudget(maxLiveTabs = 5)
         active.setFindListener { activeOrdinal, numberOfMatches ->
             binding.tvFindCount.text = if (numberOfMatches > 0) "${activeOrdinal + 1}/$numberOfMatches" else "0/0"
         }
@@ -2021,7 +2065,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         }
 
         binding.tvStartIncognitoBadge.visibility = if (tab.isIncognito) View.VISIBLE else View.GONE
-        binding.tvStartAdCount.text = getString(R.string.blocked_ads_fmt, blockedAdsCount)
+        binding.tvStartAdCount.visibility = View.GONE
         binding.startSearchBox.post { updateHomeDockSwap() }
         binding.btnQuickNewTab.visibility = if (tab.isHome) View.GONE else View.VISIBLE
 
@@ -2193,6 +2237,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         dialog.setContentView(b.root)
 
         val matrixEnabled = app.browserRepository.settings.value.matrixThemeEnabled
+        val accent = ThemeAccentHelper.resolveAccentColor(this, app)
         val d = resources.displayMetrics.density
         val screenH = resources.displayMetrics.heightPixels
 
@@ -2211,6 +2256,10 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         if (matrixEnabled) {
             b.root.setBackgroundColor(MatrixThemeManager.BG_CANVAS)
             b.tvTabsHeader.setTextColor(MatrixThemeManager.TEXT_PRIMARY)
+        } else {
+            b.btnRestoreClosedTab.setTextColor(accent)
+            b.btnCloseAllTabs.setTextColor(accent)
+            b.btnNewNormalTab.backgroundTintList = android.content.res.ColorStateList.valueOf(accent)
         }
 
         val tabAdapter = object : RecyclerView.Adapter<TabVH>() {
@@ -2229,6 +2278,12 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 cb.tvTabTitle.text = pageName
                 cb.tvTabTypeBadge.visibility = if (t.isIncognito) View.VISIBLE else View.GONE
                 cb.tvTabActiveDot.visibility = if (isActive && !t.isIncognito) View.VISIBLE else View.GONE
+                if (!matrixEnabled) {
+                    cb.tvTabActiveDot.backgroundTintList = android.content.res.ColorStateList.valueOf(accent)
+                    if (isActive && !t.isIncognito) {
+                        (cb.root as? com.google.android.material.card.MaterialCardView)?.strokeColor = accent
+                    }
+                }
 
                 if (matrixEnabled) {
                     MatrixThemeManager.applyCardColors(
@@ -2262,7 +2317,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     )
                 }
 
-                val thumb = t.lastThumbnail
+                val thumb = t.getOrRestoreThumbnail()
                 if (!t.isHome && thumb != null && !thumb.isRecycled) {
                     cb.ivTabThumb.setImageBitmap(thumb)
                     cb.ivTabThumb.visibility = View.VISIBLE
@@ -2291,7 +2346,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     HapticHelper.tick(it)
                     closeTab(targetTab.id)
                     if (tabs.isEmpty()) {
-                        openNewTab(BrowserTab.HOME_URL, incognito = false, switchTo = true)
+                        dialog.dismiss()
+                        return@setOnClickListener
                     }
                     b.tvTabsHeader.text = getString(R.string.tabs_header_fmt, tabs.size)
                     b.btnRestoreClosedTab.visibility = if (closedTabUrls.isNotEmpty()) View.VISIBLE else View.GONE
@@ -2514,6 +2570,11 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     startAiPageSummary(tab)
                 }
             },
+            *(if (settings.circleToSearchEnabled) arrayOf(
+                MenuEntry("圈选识图", R.drawable.ic_search) {
+                    startCircleToSearch()
+                }
+            ) else emptyArray()),
             MenuEntry(
                 if (isBookmarked) getString(R.string.menu_bookmarked) else getString(R.string.menu_add_bookmark),
                 if (isBookmarked) R.drawable.ic_bookmark_filled else R.drawable.ic_bookmark
@@ -2587,9 +2648,6 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             MenuEntry(getString(R.string.menu_go_home), R.drawable.ic_home) {
                 tab?.goHome()
                 syncUiToActiveTab()
-            },
-            MenuEntry(getString(R.string.menu_page_source), R.drawable.ic_code) {
-                showPageSourceDialog()
             },
             MenuEntry(
                 if (isWhitelisted) getString(R.string.menu_dark_whitelist_remove) else getString(R.string.menu_dark_whitelist_add),
@@ -3400,7 +3458,92 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 mediaTabProvider()?.surface?.playMedia()
             }
 
-            override fun onPause() {
+    private fun wakeTabIfNeeded(tab: BrowserTab) {
+        if (!tab.isHibernated) return
+        val settings = app.browserRepository.settings.value
+        tab.wakeIfNeeded(
+            attachView = { v ->
+                binding.webViewContainer.addView(
+                    v,
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                )
+            },
+            settings = settings
+        )
+    }
+
+    /**
+     * 按 LRU 顺序休眠超出预算或超龄（>30分钟未激活）的后台标签页，
+     * 跳过正在播放音视频的标签页，保证多标签页流畅度与内存可控。
+     */
+    private fun enforceTabMemoryBudget(maxLiveTabs: Int) {
+        val active = currentTab()
+        val now = System.currentTimeMillis()
+        val idleThresholdMs = 30L * 60 * 1000L
+        val candidates = tabs.filter {
+            it !== active && !it.isHome && !it.isHibernated && !it.hasActiveMedia
+        }.sortedBy { it.lastActiveAtMs }
+
+        val liveCount = tabs.count { !it.isHome && !it.isHibernated }
+        var toDiscard = (liveCount - maxLiveTabs).coerceAtLeast(0)
+        for (tab in candidates) {
+            val isStale = (now - tab.lastActiveAtMs) > idleThresholdMs
+            if (toDiscard <= 0 && !isStale) continue
+            if (tab.hibernate()) {
+                if (toDiscard > 0) toDiscard--
+            }
+        }
+    }
+
+    private fun startCircleToSearch() {
+        val tab = currentTab()
+        if (tab == null || tab.isHome) {
+            Toast.makeText(this@MainActivity, "请先打开一个网页", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val isMatrix = app.browserRepository.settings.value.matrixThemeEnabled
+        val syncBmp = tab.surface.captureThumbnail(1080)
+        if (syncBmp != null) {
+            CircleToSearchDialog(this@MainActivity, syncBmp, isMatrix) { cropped ->
+                LensResultDialog(this@MainActivity, cropped, lifecycleScope, isMatrix).show()
+            }.show()
+            return
+        }
+        // GeckoView 异步截屏
+        try {
+            val view = tab.surfaceView
+            val captureMethod = view.javaClass.getMethod("capturePixels")
+            val geckoResult = captureMethod.invoke(view) ?: return
+            val consumerClass = Class.forName("org.mozilla.geckoview.GeckoResult\$Consumer")
+            val acceptMethod = geckoResult.javaClass.getMethod("accept", consumerClass)
+            val consumer = java.lang.reflect.Proxy.newProxyInstance(
+                view.javaClass.classLoader,
+                arrayOf(consumerClass)
+            ) { _, method, args ->
+                if (method.name == "accept") {
+                    val raw = args?.firstOrNull() as? android.graphics.Bitmap
+                    runOnUiThread {
+                        if (raw != null && raw.width > 0 && raw.height > 0) {
+                            CircleToSearchDialog(this@MainActivity, raw, isMatrix) { cropped ->
+                                LensResultDialog(this@MainActivity, cropped, lifecycleScope, isMatrix).show()
+                            }.show()
+                        } else {
+                            Toast.makeText(this@MainActivity, "当前页面暂不支持截屏识图", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                null
+            }
+            acceptMethod.invoke(geckoResult, consumer)
+        } catch (_: Throwable) {
+            Toast.makeText(this@MainActivity, "当前页面暂不支持截屏识图", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onPause() {
                 mediaTabProvider()?.surface?.pauseMedia()
             }
 
@@ -3518,79 +3661,133 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     }
 
     override fun onBlockedAdIncrement() {
-        blockedAdsCount++
-        runOnUiThread {
-            if (currentTab()?.isHome == true) {
-                binding.tvStartAdCount.text = getString(R.string.blocked_ads_fmt, blockedAdsCount)
+        // 广告拦截计数器已移除
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        when {
+            level >= TRIM_MEMORY_COMPLETE || level == TRIM_MEMORY_RUNNING_CRITICAL -> {
+                enforceTabMemoryBudget(maxLiveTabs = 1)
+                tabs.filter { it !== currentTab() }.forEach { it.trimThumbnailMemory() }
             }
-            mediaPollHandler.removeCallbacks(adCountPersistRunnable)
-            mediaPollHandler.postDelayed(adCountPersistRunnable, 3000)
+            level >= TRIM_MEMORY_MODERATE || level == TRIM_MEMORY_RUNNING_LOW -> {
+                enforceTabMemoryBudget(maxLiveTabs = 2)
+            }
+            level == TRIM_MEMORY_UI_HIDDEN -> {
+                currentTab()?.setBackgrounded(true)
+                if (::app.isInitialized) persistTabSessionNow()
+                tabs.filter { it.isHibernated }.forEach { it.trimThumbnailMemory() }
+            }
         }
     }
 
-    /** 拦截计数防抖落盘，避免高频请求逐个写文件。 */
-    private val adCountPersistRunnable = Runnable {
-        if (::app.isInitialized) {
-            app.browserRepository.updateSettings { it.copy(blockedAdsTotal = blockedAdsCount) }
+    override fun onLowMemory() {
+        super.onLowMemory()
+        enforceTabMemoryBudget(maxLiveTabs = 1)
+        tabs.filter { it !== currentTab() }.forEach { it.trimThumbnailMemory() }
+    }
+
+    private fun wakeTabIfNeeded(tab: BrowserTab) {
+        if (!tab.isHibernated) return
+        val settings = app.browserRepository.settings.value
+        tab.wakeIfNeeded(
+            attachView = { v ->
+                binding.webViewContainer.addView(
+                    v,
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                )
+            },
+            settings = settings
+        )
+    }
+
+    /**
+     * 按 LRU 顺序休眠超出预算或超龄（>30分钟未激活）的后台标签页，
+     * 跳过正在播放音视频的标签页，保证多标签页流畅度与内存可控。
+     */
+    private fun enforceTabMemoryBudget(maxLiveTabs: Int) {
+        val active = currentTab()
+        val now = System.currentTimeMillis()
+        val idleThresholdMs = 30L * 60 * 1000L
+        val candidates = tabs.filter {
+            it !== active && !it.isHome && !it.isHibernated && !it.hasActiveMedia
+        }.sortedBy { it.lastActiveAtMs }
+
+        val liveCount = tabs.count { !it.isHome && !it.isHibernated }
+        var toDiscard = (liveCount - maxLiveTabs).coerceAtLeast(0)
+        for (tab in candidates) {
+            val isStale = (now - tab.lastActiveAtMs) > idleThresholdMs
+            if (toDiscard <= 0 && !isStale) continue
+            if (tab.hibernate()) {
+                if (toDiscard > 0) toDiscard--
+            }
+        }
+    }
+
+    private fun startCircleToSearch() {
+        val tab = currentTab()
+        if (tab == null || tab.isHome) {
+            Toast.makeText(this@MainActivity, "请先打开一个网页", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val isMatrix = app.browserRepository.settings.value.matrixThemeEnabled
+        val syncBmp = tab.surface.captureThumbnail(1080)
+        if (syncBmp != null) {
+            CircleToSearchDialog(this@MainActivity, syncBmp, isMatrix) { cropped ->
+                LensResultDialog(this@MainActivity, cropped, lifecycleScope, isMatrix).show()
+            }.show()
+            return
+        }
+        // GeckoView 异步截屏
+        try {
+            val view = tab.surfaceView
+            val captureMethod = view.javaClass.getMethod("capturePixels")
+            val geckoResult = captureMethod.invoke(view) ?: return
+            val consumerClass = Class.forName("org.mozilla.geckoview.GeckoResult\$Consumer")
+            val acceptMethod = geckoResult.javaClass.getMethod("accept", consumerClass)
+            val consumer = java.lang.reflect.Proxy.newProxyInstance(
+                view.javaClass.classLoader,
+                arrayOf(consumerClass)
+            ) { _, method, args ->
+                if (method.name == "accept") {
+                    val raw = args?.firstOrNull() as? android.graphics.Bitmap
+                    runOnUiThread {
+                        if (raw != null && raw.width > 0 && raw.height > 0) {
+                            CircleToSearchDialog(this@MainActivity, raw, isMatrix) { cropped ->
+                                LensResultDialog(this@MainActivity, cropped, lifecycleScope, isMatrix).show()
+                            }.show()
+                        } else {
+                            Toast.makeText(this@MainActivity, "当前页面暂不支持截屏识图", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                null
+            }
+            acceptMethod.invoke(geckoResult, consumer)
+        } catch (_: Throwable) {
+            Toast.makeText(this@MainActivity, "当前页面暂不支持截屏识图", Toast.LENGTH_SHORT).show()
         }
     }
 
     override fun onPause() {
         super.onPause()
-        mediaPollHandler.removeCallbacks(adCountPersistRunnable)
         if (::app.isInitialized) {
-            app.browserRepository.updateSettings { it.copy(blockedAdsTotal = blockedAdsCount) }
             persistTabSessionNow()
         }
     }
 
     /**
-     * Gecko 内核的请求级广告拦截由 AdGuard（真实 WebExtension DNR）承担：
-     * 预装资产里的 AdGuard XPI 若未装入 Gecko runtime 则自动安装；
-     * 同时清理已停用的内置过滤扩展，避免叠加。
+     * 将系统广告拦截总开关同步到 Gecko 内核内置的 AdGuard 扩展。
      */
-    private fun ensureGeckoAdGuard() {
+    private fun syncGeckoAdGuardToggle(enabled: Boolean) {
         val rt = app.geckoRuntime ?: return
-        // GeckoResult 必须在有 Looper 的线程上调用（Dispatchers.IO 会抛
-        // IllegalThreadStateException），插件内部已统一切主线程，此处直接在主调度器发起；
-        // 仅 24MB 资产拷贝放 IO。
-        lifecycleScope.launch {
-            try {
-                rt.listExtensions { exts ->
-                    try {
-                        if (exts.none { it.id.contains("adguard", ignoreCase = true) }) {
-                            val asset = File(cacheDir, "adguard-adblocker.xpi")
-                            // 资产拷贝与安装流程整体放 IO（installXpiFile 内部自行切线程）
-                            lifecycleScope.launch(Dispatchers.IO) {
-                                try {
-                                    if (!asset.exists()) {
-                                        runCatching {
-                                            assets.open("extensions/adguard-adblocker.xpi").use { input ->
-                                                asset.outputStream().use { input.copyTo(it) }
-                                            }
-                                        }
-                                    }
-                                    if (asset.exists()) {
-                                        rt.installXpiFile(asset) { ok, name ->
-                                            android.util.Log.i("NeoAdGuard", "gecko adguard install ok=$ok name=$name")
-                                        }
-                                    }
-                                } catch (t: Throwable) {
-                                    android.util.Log.w("NeoAdGuard", "install flow failed", t)
-                                }
-                            }
-                        }
-                        if (exts.any { it.id == com.neo.browser.browser.BuiltinAdExtension.EXT_ID }) {
-                            rt.uninstallExtension(com.neo.browser.browser.BuiltinAdExtension.EXT_ID) { ok ->
-                                if (ok) File(filesDir, "browser_data/builtin_adfilter_v1").delete()
-                            }
-                        }
-                    } catch (t: Throwable) {
-                        android.util.Log.w("NeoAdGuard", "ensure flow failed", t)
-                    }
-                }
-            } catch (t: Throwable) {
-                android.util.Log.w("NeoAdGuard", "listExtensions failed", t)
+        rt.listExtensions { exts ->
+            exts.filter { it.id.contains("adguard", ignoreCase = true) }.forEach { ext ->
+                rt.setExtensionEnabled(ext.id, enabled) {}
             }
         }
     }
@@ -3672,7 +3869,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
         if (tabs.isEmpty()) {
             activeTabIndex = -1
-            openNewTab(BrowserTab.HOME_URL, incognito = false, switchTo = true)
+            TabSessionStore.clear(this)
+            finishAndRemoveTask()
         } else {
             val nextIdx = activeTabIndex.coerceAtMost(tabs.size - 1)
             switchToTab(nextIdx)

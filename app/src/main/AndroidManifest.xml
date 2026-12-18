@@ -18,6 +18,8 @@
     <queries>
         <package android:name="com.neo.browser.gecko" />
         <package android:name="com.neo.tools.gmsfidohook" />
+        <package android:name="com.google.ar.lens" />
+        <package android:name="com.google.android.googlequicksearchbox" />
     </queries>
 
     <application

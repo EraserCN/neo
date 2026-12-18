@@ -26,8 +26,18 @@ class ChangelogActivity : AppCompatActivity() {
 
     private val releaseHistory = listOf(
         ReleaseNote(
-            version = "v1.0.12",
+            version = "v1.0.13",
             tag = "当前版本",
+            items = listOf(
+                "商业化级多标签页与内存回收：新增后台标签页 LRU 自动休眠（含磁盘状态缓存与按需恢复）、媒体播放保护、Gecko 后台节流、30 分钟空闲自动休眠及系统低内存缩略图换页",
+                "圈选识图（Circle to Search）：支持在二级菜单或长按地址栏触发（带弹性回弹与底部上升流光跑马灯动画，Matrix 模式切换为赛博绿），并在弹窗内嵌网页版 Google Lens 展示结果；设置内新增「圈选搜图」开关",
+                "双内核嵌入式 AdGuard：Gecko 内核内置 AdGuard 扩展，System WebView 嵌入 195k+ 条 AdGuard 中英文域名规则，共用统一广告拦截开关",
+                "交互与细节优化：修复 Gecko 内核标签页缩略图显示；划掉最后一个标签页直接退出浏览器；清除历史记录绑定清除 Cookies 并新增 15 分钟 / 1 小时 / 3 小时快捷清除；统一红/蓝模式按钮与强调色；移除自定义过滤规则、广告拦截计数器与查看网页源代码"
+            )
+        ),
+        ReleaseNote(
+            version = "v1.0.12",
+            tag = "体验优化与 Passkey",
             items = listOf(
                 "新增 Passkey（通行密钥）支持：借助 Google Play 服务完成通行密钥登录与创建，需安装可选的 GMS FIDO 模块（LSPosed 环境）；设置页提供一键安装、开关与卸载，首次遇到通行密钥网站会引导安装，未启用时给出友好提示而非闪退",
                 "Gecko 内核插件接入 OTA 增量更新：插件升级改用增量补丁（约 80MB 全量降至数 MB），自动校验完整性，失败时回退完整包",

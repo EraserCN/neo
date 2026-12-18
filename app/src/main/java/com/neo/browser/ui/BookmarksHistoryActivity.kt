@@ -95,10 +95,28 @@ class BookmarksHistoryActivity : AppCompatActivity() {
 
         binding.btnClearHistory.setOnClickListener {
             val repo = (application as NeoApp).browserRepository
+            val options = arrayOf(
+                "最近 15 分钟（含 Cookies）",
+                "最近 1 小时（含 Cookies）",
+                "最近 3 小时（含 Cookies）",
+                "仅清除今天（含 Cookies）",
+                "清除全部历史（含 Cookies）"
+            )
             MaterialAlertDialogBuilder(this)
                 .setTitle("清空历史记录")
-                .setItems(arrayOf("仅清除今天", "清除全部历史")) { _, which ->
-                    repo.clearHistory(todayOnly = (which == 0))
+                .setItems(options) { _, which ->
+                    val now = System.currentTimeMillis()
+                    when (which) {
+                        0 -> repo.clearHistory(sinceMs = now - 15L * 60 * 1000)
+                        1 -> repo.clearHistory(sinceMs = now - 60L * 60 * 1000)
+                        2 -> repo.clearHistory(sinceMs = now - 3L * 60 * 60 * 1000)
+                        3 -> repo.clearHistory(todayOnly = true)
+                        else -> repo.clearHistory(todayOnly = false)
+                    }
+                    android.webkit.CookieManager.getInstance().apply {
+                        removeAllCookies(null)
+                        flush()
+                    }
                 }
                 .show()
         }

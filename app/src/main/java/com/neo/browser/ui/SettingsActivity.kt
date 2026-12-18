@@ -116,7 +116,7 @@ class SettingsActivity : AppCompatActivity() {
                 binding.tvLockTimeoutValue.text = lockTimeoutLabel(s.fingerprintLockTimeoutSec)
                 binding.rowPasskeyButtons.visibility =
                     if (s.passkeySupportEnabled) View.VISIBLE else View.GONE
-                binding.tvCustomRulesCount.text = "${s.customFilterRules.size}"
+                // customRules removed from settings UI
                 binding.swAdaptiveDark.isChecked = s.adaptiveDarkModeEnabled
                 binding.swDarkWeb.isChecked = s.forceDarkWeb
                 binding.tvDarkWhitelistCount.text = getString(R.string.whitelist_count_fmt, s.darkModeWhitelist.size)
@@ -195,6 +195,34 @@ class SettingsActivity : AppCompatActivity() {
 
         binding.swAdBlock.setOnCheckedChangeListener { _, checked ->
             repo.updateSettings { it.copy(adBlockEnabled = checked) }
+        }
+        (binding.swAdBlock.parent as? android.view.ViewGroup)?.let { adRow ->
+            (adRow.parent as? android.view.ViewGroup)?.let { card ->
+                val idx = card.indexOfChild(adRow)
+                val swCircle = com.google.android.material.materialswitch.MaterialSwitch(this).apply {
+                    isChecked = repo.settings.value.circleToSearchEnabled
+                    setOnCheckedChangeListener { _, checked ->
+                        repo.updateSettings { it.copy(circleToSearchEnabled = checked) }
+                    }
+                }
+                val label = android.widget.TextView(this).apply {
+                    text = "圈选搜图"
+                    textSize = 15f
+                    layoutParams = android.widget.LinearLayout.LayoutParams(
+                        0,
+                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f
+                    )
+                }
+                val row = android.widget.LinearLayout(this).apply {
+                    orientation = android.widget.LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    minimumHeight = (52 * resources.displayMetrics.density).toInt()
+                    addView(label)
+                    addView(swCircle)
+                }
+                card.addView(row, idx + 1)
+            }
         }
         binding.swEdgeSwipe.setOnCheckedChangeListener { _, checked ->
             repo.updateSettings { it.copy(edgeSwipeNavigation = checked) }
@@ -300,9 +328,7 @@ class SettingsActivity : AppCompatActivity() {
         binding.rowDarkWhitelist.setOnClickListener {
             showDarkWhitelistDialog(repo)
         }
-        binding.rowCustomRules.setOnClickListener {
-            showCustomRulesDialog(repo)
-        }
+        binding.rowCustomRules.visibility = View.GONE
         binding.swAiAutoPrompt.setOnCheckedChangeListener { _, checked ->
             repo.updateSettings { it.copy(aiAutoPromptEnabled = checked) }
         }

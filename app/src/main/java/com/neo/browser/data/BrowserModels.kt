@@ -84,6 +84,7 @@ data class BrowserSettings(
     val searchEngineId: String = SearchEngine.BING.id,
     val userAgentPresetId: String = UserAgentPreset.ANDROID.id,
     val adBlockEnabled: Boolean = true,
+    val circleToSearchEnabled: Boolean = true,
     val forceDarkWeb: Boolean = false,
     val adaptiveDarkModeEnabled: Boolean = true,
     val darkModeWhitelist: List<String> = emptyList(),
