@@ -4,6 +4,7 @@ import android.content.Context
 import com.google.gson.Gson
 import com.google.gson.GsonBuilder
 import com.google.gson.reflect.TypeToken
+import com.neo.browser.security.AppLockManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,7 +33,11 @@ class BrowserRepository(context: Context) {
     private val _settings = MutableStateFlow(BrowserSettings())
     val settings: StateFlow<BrowserSettings> = _settings.asStateFlow()
 
+    /** 数据文件是否已加密落盘（指纹锁启用）。 */
+    private var sealed: Boolean = false
+
     init {
+        sealed = AppLockManager.isLockActive(context)
         loadAll()
     }
 
@@ -63,16 +68,83 @@ class BrowserRepository(context: Context) {
     private fun <T> readJson(file: File, type: java.lang.reflect.Type): T? {
         if (!file.exists()) return null
         return try {
-            gson.fromJson(file.readText(Charsets.UTF_8), type)
+            val text = if (sealed) {
+                String(AppLockManager.decrypt(file.readBytes()), Charsets.UTF_8)
+            } else {
+                file.readText(Charsets.UTF_8)
+            }
+            gson.fromJson(text, type)
         } catch (_: Exception) {
             null
         }
     }
 
     private fun writeJson(file: File, data: Any) {
-        val tmp = File(file.parentFile, "${file.name}.tmp")
-        tmp.writeText(gson.toJson(data), Charsets.UTF_8)
-        tmp.renameTo(file)
+        try {
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            val json = gson.toJson(data)
+            if (sealed) {
+                tmp.writeBytes(AppLockManager.encrypt(json.toByteArray(Charsets.UTF_8)))
+            } else {
+                tmp.writeText(json, Charsets.UTF_8)
+            }
+            tmp.renameTo(file)
+        } catch (_: Exception) {
+            // 验证过期等异常：内存状态保持，落盘下次重试
+        }
+    }
+
+    /** 解锁后重新加载（解密）全部数据。 */
+    fun reloadAll() {
+        synchronized(lock) { loadAll() }
+    }
+
+    /** 启用指纹锁：明文文件就地加密，meta 标记 sealed。 */
+    fun sealAll(ctx: Context) {
+        synchronized(lock) {
+            for (f in listOf(bookmarksFile, historyFile, speedDialsFile, settingsFile)) {
+                runCatching {
+                    if (f.exists()) {
+                        val json = f.readText(Charsets.UTF_8)
+                        f.writeBytes(AppLockManager.encrypt(json.toByteArray(Charsets.UTF_8)))
+                    }
+                }
+            }
+            sealed = true
+            AppLockManager.writeMeta(
+                ctx,
+                enabled = true,
+                sealed = true,
+                timeoutSec = AppLockManager.readMeta(ctx).timeoutSec
+            )
+        }
+    }
+
+    /** 关闭指纹锁：密文文件就地解密。 */
+    fun unsealAll(ctx: Context) {
+        synchronized(lock) {
+            for (f in listOf(bookmarksFile, historyFile, speedDialsFile, settingsFile)) {
+                runCatching {
+                    if (f.exists()) {
+                        val json = String(AppLockManager.decrypt(f.readBytes()), Charsets.UTF_8)
+                        f.writeText(json, Charsets.UTF_8)
+                    }
+                }
+            }
+            sealed = false
+            AppLockManager.writeMeta(
+                ctx,
+                enabled = false,
+                sealed = false,
+                timeoutSec = AppLockManager.readMeta(ctx).timeoutSec
+            )
+        }
+    }
+
+    /** 更新验证超时（仅 meta，密钥不变）。 */
+    fun updateLockTimeout(ctx: Context, seconds: Int) {
+        val m = AppLockManager.readMeta(ctx)
+        AppLockManager.writeMeta(ctx, m.enabled, m.sealed, seconds)
     }
 
     fun isBookmarked(url: String): Boolean {
@@ -183,7 +255,10 @@ class BrowserRepository(context: Context) {
     }
 
     fun addHistory(title: String, url: String) {
-        if (url.isBlank() || url.startsWith("neo://") || url.startsWith("about:") || url.startsWith("https://") && url.contains(".neo-ext.local")) {
+        if (url.isBlank() || url.startsWith("neo://") || url.startsWith("about:") || url.startsWith("https://") && url.contains(
+                ".neo-ext.local"
+            )
+        ) {
             return
         }
         synchronized(lock) {
@@ -265,12 +340,21 @@ class BrowserRepository(context: Context) {
     private fun normalizeUrl(url: String): String = url.trim().trimEnd('/')
 
     private fun defaultBookmarks(): List<BookmarkItem> = listOf(
-        BookmarkItem(title = "Firefox Android 扩展商店", url = "https://addons.mozilla.org/zh-CN/android/", folder = "扩展资源"),
+        BookmarkItem(
+            title = "Firefox Android 扩展商店",
+            url = "https://addons.mozilla.org/zh-CN/android/",
+            folder = "扩展资源"
+        ),
         BookmarkItem(title = "GitHub", url = "https://github.com", folder = "常用开发")
     )
 
     private fun defaultSpeedDials(): List<SpeedDialItem> = listOf(
-        SpeedDialItem(title = "Firefox插件", url = "https://addons.mozilla.org/zh-CN/android/", badgeText = "Fx", colorHex = "#FF7139"),
+        SpeedDialItem(
+            title = "Firefox插件",
+            url = "https://addons.mozilla.org/zh-CN/android/",
+            badgeText = "Fx",
+            colorHex = "#FF7139"
+        ),
         SpeedDialItem(title = "百度", url = "https://www.baidu.com", badgeText = "度", colorHex = "#2932E1"),
         SpeedDialItem(title = "必应", url = "https://cn.bing.com", badgeText = "Bing", colorHex = "#008373"),
         SpeedDialItem(title = "哔哩哔哩", url = "https://m.bilibili.com", badgeText = "B", colorHex = "#FB7299"),

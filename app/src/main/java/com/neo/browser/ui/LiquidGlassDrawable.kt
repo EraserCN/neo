@@ -86,10 +86,9 @@ class LiquidGlassDrawable(
             bounds.top + h * 0.48f
         )
 
-        val r = if (flat) 0f else cornerPx
+        val r = if (flat) 0f else minOf(cornerPx, minOf(w, h) / 2f)
         buildCornerPath(clipPath, rectF, r, r, r, r)
-        val innerCorner = (cornerPx - strokePx * 0.5f).coerceAtLeast(0f)
-        val innerR = if (flat) 0f else innerCorner
+        val innerR = if (flat) 0f else (r - strokePx * 0.5f).coerceAtLeast(0f)
         buildCornerPath(rimPath, strokeRectF, innerR, innerR, innerR, innerR)
 
         val dark = isDarkUi
@@ -131,17 +130,18 @@ class LiquidGlassDrawable(
             dark && isInnerPill -> Triple(
                 intArrayOf(
                     Color.argb(fillAlpha(235), 42, 48, 58),
-                    Color.argb(fillAlpha(212), 33, 38, 47),
+                    Color.argb(fillAlpha(222), 36, 41, 50),
                     Color.argb(fillAlpha(232), 40, 45, 55)
                 ),
+                // 内胶囊去掉顶部高光：高光带沿圆角曲率会形成亮弧伪影
                 intArrayOf(
-                    Color.argb(scaleAlpha(45), 255, 255, 255),
+                    Color.argb(0, 255, 255, 255),
                     Color.argb(0, 255, 255, 255)
                 ),
                 intArrayOf(
-                    Color.argb(scaleAlpha(135, 0.28f), 255, 255, 255),
-                    Color.argb(scaleAlpha(58, 0.25f), 130, 145, 165),
-                    Color.argb(scaleAlpha(108, 0.28f), 255, 255, 255)
+                    Color.argb(scaleAlpha(80, 0.2f), 255, 255, 255),
+                    Color.argb(scaleAlpha(40, 0.2f), 130, 145, 165),
+                    Color.argb(scaleAlpha(60, 0.2f), 255, 255, 255)
                 )
             )
 
@@ -165,17 +165,18 @@ class LiquidGlassDrawable(
             isInnerPill -> Triple(
                 intArrayOf(
                     Color.argb(fillAlpha(220), 234, 239, 247),
-                    Color.argb(fillAlpha(196), 224, 230, 241),
-                    Color.argb(fillAlpha(218), 244, 247, 252)
+                    Color.argb(fillAlpha(210), 228, 233, 243),
+                    Color.argb(fillAlpha(218), 240, 244, 250)
                 ),
+                // 内胶囊去掉顶部高光：高光带沿圆角曲率会形成亮弧伪影
                 intArrayOf(
-                    Color.argb(scaleAlpha(108), 255, 255, 255),
+                    Color.argb(0, 255, 255, 255),
                     Color.argb(0, 255, 255, 255)
                 ),
                 intArrayOf(
-                    Color.argb(scaleAlpha(220, 0.30f), 255, 255, 255),
-                    Color.argb(scaleAlpha(122, 0.28f), 160, 172, 190),
-                    Color.argb(scaleAlpha(192, 0.30f), 255, 255, 255)
+                    Color.argb(scaleAlpha(95, 0.25f), 255, 255, 255),
+                    Color.argb(scaleAlpha(55, 0.25f), 160, 172, 190),
+                    Color.argb(scaleAlpha(75, 0.25f), 255, 255, 255)
                 )
             )
 
@@ -267,7 +268,8 @@ class LiquidGlassDrawable(
         canvas.drawRect(sheenRectF, sheenPaint)
         canvas.restoreToCount(save)
 
-        if (!flat) canvas.drawPath(rimPath, rimPaint)
+        // 普通模式内胶囊不画描边：渐变描边在圆角曲率处会聚成亮弧伪影，填充+顶部高光已足够成形
+        if (!flat && !(isInnerPill && !isMatrixTheme)) canvas.drawPath(rimPath, rimPaint)
     }
 
     override fun setAlpha(alpha: Int) {
@@ -288,6 +290,12 @@ class LiquidGlassDrawable(
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 
     override fun getOutline(outline: android.graphics.Outline) {
-        if (flat) outline.setRect(bounds) else outline.setRoundRect(bounds, cornerPx)
+        // 半径超过短边一半是非法 Outline，硬件加速裁剪会在圆角处产生接缝伪影，钳制到合法值
+        if (flat) {
+            outline.setRect(bounds)
+        } else {
+            val r = cornerPx.coerceAtMost(minOf(bounds.width(), bounds.height()) / 2f)
+            outline.setRoundRect(bounds, r)
+        }
     }
 }

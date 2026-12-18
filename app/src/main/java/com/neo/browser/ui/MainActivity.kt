@@ -63,7 +63,9 @@ import com.neo.browser.NeoApp
 import com.neo.browser.R
 import com.neo.browser.ai.AiSummarizerClient
 import com.neo.browser.browser.BrowserTab
+import com.neo.browser.browser.BuiltinAdExtension
 import com.neo.browser.browser.DarkReaderEngine
+import com.neo.browser.browser.DeepAdFilter
 import com.neo.browser.browser.TabCallbacks
 import com.neo.browser.browser.WebViewTabSurface
 import com.neo.browser.engine.EngineType
@@ -72,6 +74,7 @@ import com.neo.browser.data.BrowserSettings
 import com.neo.browser.data.LocaleHelper
 import com.neo.browser.data.SearchEngine
 import com.neo.browser.data.SpeedDialItem
+import com.neo.browser.data.TabSessionStore
 import com.neo.browser.data.UserAgentPreset
 import com.neo.browser.data.WeatherClient
 import java.io.File
@@ -89,6 +92,7 @@ import com.neo.browser.extensions.BrowserTabHost
 import com.neo.browser.extensions.ExtensionSource
 import com.neo.browser.extensions.InstalledExtension
 import com.neo.browser.extensions.TabSnapshot
+import com.neo.browser.security.AppLockManager
 import com.neo.browser.update.OtaUpdateManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
@@ -109,6 +113,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     private val closedTabUrls = ArrayDeque<String>()
     private var activeTabIndex = -1
     private var blockedAdsCount = 0
+    private var pickerActiveTabId = -1
 
     private var filePathCallback: ((Array<Uri>?) -> Unit)? = null
     private var customView: View? = null
@@ -174,6 +179,65 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         ThemeAccentHelper.applyEngineAccentTheme(this)
         enableEdgeToEdge()
         app = application as NeoApp
+        blockedAdsCount = app.browserRepository.settings.value.blockedAdsTotal
+        ensureGeckoAdGuard()
+        if (AppLockManager.needsDataRecovery(this)) {
+            recoverSealedData()
+            return
+        }
+        initMainActivity()
+    }
+
+    /**
+     * 一次性数据恢复：指纹锁功能已停用（FORCE_DISABLED），但历史数据可能仍处于
+     * 加密态；验证一次指纹将数据解密还原，此后不再触发。
+     */
+    private fun recoverSealedData() {
+        AppLockManager.promptAuth(this, getString(R.string.lock_title)) { ok ->
+            if (ok) {
+                lifecycleScope.launch(Dispatchers.IO) {
+                    runCatching { app.browserRepository.unsealAll(this@MainActivity) }
+                    withContext(Dispatchers.Main) {
+                        app.browserRepository.reloadAll()
+                        initMainActivity()
+                    }
+                }
+            } else {
+                initMainActivity()
+            }
+        }
+    }
+
+    /** 指纹锁门禁：验证通过前不加载主界面。 */
+    private fun setupLockGate() {
+        setContentView(R.layout.activity_lock)
+        val btn = findViewById<View>(R.id.btnUnlock)
+        btn.setOnClickListener { promptUnlock() }
+        btn.post { promptUnlock() }
+    }
+
+    private fun promptUnlock() {
+        AppLockManager.promptAuth(this, getString(R.string.lock_title)) { ok ->
+            if (ok) {
+                app.browserRepository.reloadAll()
+                initMainActivity()
+            }
+            // 验证失败/取消：停留在锁屏，点按“解锁”重试
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // 验证超时：回前台时重新上锁（杀进程后冷启动自然走门禁）
+        if (::binding.isInitialized &&
+            AppLockManager.isLockActive(this) &&
+            AppLockManager.isAuthExpired(this)
+        ) {
+            finishAffinity()
+        }
+    }
+
+    private fun initMainActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
@@ -200,7 +264,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
         handleIncomingIntent(intent)
         if (tabs.isEmpty()) {
-            openNewTab(BrowserTab.HOME_URL, incognito = false, switchTo = true)
+            restoreSessionOrHome()
         }
         OtaUpdateManager.scheduleSilentStartupCheck(this) { plan ->
             pendingUpdatePlan = plan
@@ -363,18 +427,24 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     /**
      * 网页内容顶边位置：
      * - 顶栏模式 + 顶栏可见：钉在 dock 底边（网页内容不得超过地址栏）；
-     * - 顶栏模式 + 顶栏隐藏：延伸到屏幕顶部（沉浸，顶栏让出的区域显示网页内容）；
-     * - 底栏模式：始终延伸到状态栏后面（顶部沉浸）。
+     * - 顶栏模式 + 顶栏隐藏：延伸到屏幕顶部（沉浸，顶栏让开的区域显示网页内容）；
+     * - 底栏模式：网页从状态栏下方开始，状态栏区域显示 rootContainer 的实色主题着色
+     *   （与网页 theme-color 一致），不再透明。
      * 切换时机选在顶栏遮挡/让开之际，避免可见抖动。
      */
     private fun updateWebContentTopMargin() {
         val wcLp = binding.webViewContainer.layoutParams as FrameLayout.LayoutParams
-        val targetMargin = if (isTopBarMode && !isBottomBarHidden) {
-            // bottomBar 顶部内边距为 0，dock 位于 y=0，故 dock 高度即其底边的屏幕 y 坐标
-            val dockH = (binding.bottomBarDock.layoutParams as FrameLayout.LayoutParams).height
-            (dockH - lastStatusBarTop).coerceAtLeast(0)
-        } else {
-            -lastStatusBarTop
+        val targetMargin = when {
+            // 顶栏模式 + 顶栏可见：网页顶边钉在 dock 底边
+            isTopBarMode && !isBottomBarHidden -> {
+                // bottomBar 顶部内边距为 0，dock 位于 y=0，故 dock 高度即其底边的屏幕 y 坐标
+                val dockH = (binding.bottomBarDock.layoutParams as FrameLayout.LayoutParams).height
+                (dockH - lastStatusBarTop).coerceAtLeast(0)
+            }
+            // 顶栏模式 + 顶栏隐藏：网页延伸到屏幕顶部（沉浸）
+            isTopBarMode -> -lastStatusBarTop
+            // 底栏模式：网页从状态栏下方开始，状态栏区域显示实色主题着色
+            else -> 0
         }
         if (wcLp.topMargin != targetMargin) {
             wcLp.topMargin = targetMargin
@@ -392,6 +462,81 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             opacityPercent = app.browserRepository.settings.value.bottomBarGlassOpacity,
             flat = isTopBarMode
         )
+    }
+
+    /**
+     * 液态玻璃库（QWEA0/Liquid-Glass-Android）背景模式切换：
+     * 底栏模式且未开启 Matrix 时，主页（普通视图，库可真实折射）与
+     * System WebView 引擎（Bluepill）下启用库玻璃；
+     * Gecko（Redpill）网页页因 SurfaceView 像素不在视图树中无法捕获，回退自绘 LiquidGlassDrawable。
+     */
+    private fun updateDockGlassMode() {
+        val settings = app.browserRepository.settings.value
+        val matrix = settings.matrixThemeEnabled
+        val isHome = currentTab()?.isHome == true ||
+                binding.startPageOverlay.visibility == View.VISIBLE
+        val webViewEngine = app.activeEngineType == com.neo.browser.engine.EngineType.WEBVIEW
+        val useLibraryGlass = !isTopBarMode && !matrix && (isHome || webViewEngine)
+        if (useLibraryGlass) {
+            configureDockGlass()
+            binding.dockGlass.visibility = View.VISIBLE
+            binding.bottomBarDock.background = null
+            // v2.0.11 的 WebView 背景缓存要求：有界背景容器开启硬件层，捕获源指向其上方祖先
+            binding.webViewContainer.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        } else {
+            binding.dockGlass.visibility = View.GONE
+            binding.webViewContainer.setLayerType(View.LAYER_TYPE_NONE, null)
+            applyDockGlassBackground(matrix)
+            applyDockForegroundColors(null)
+        }
+    }
+
+    /** 库玻璃参数：背景源为 contentArea（网页与起始页都在其中），不透明度滑杆映射为染色强度。 */
+    private fun configureDockGlass() {
+        val glass = binding.dockGlass
+        glass.backdropSource = binding.contentArea
+        glass.enableDynamicBackground = true
+        glass.collectFrameStats = false
+        glass.enableAdaptiveTint = true
+        // 关闭边缘高光与折返镜像环：避免 dock 圆角处出现游离白弧/尖刺伪影（可读性优先）
+        glass.enableEdgeHighlight = false
+        glass.refractionNoFold = true
+        // 背景明暗翻转时联动底栏前景图标配色，保证任意网页背景下的可读性
+        glass.glassAppearanceListener = { overLight -> applyDockForegroundColors(overLight) }
+        val d = resources.displayMetrics.density
+        glass.cornerRadius = 28f * d
+        val surface = ContextCompat.getColor(this, R.color.neo_surface)
+        val pct = app.browserRepository.settings.value.bottomBarGlassOpacity.coerceIn(0, 100) / 100f
+        glass.setGlassTint(surface, pct)
+        syncDockGlassBounds()
+    }
+
+    /**
+     * 底栏前景图标配色：isOverLight=null 恢复主题默认；
+     * 库玻璃开启时按背景明暗翻转（亮背景深图标 / 暗背景白图标）。
+     */
+    private fun applyDockForegroundColors(isOverLight: Boolean?) {
+        val tint = when (isOverLight) {
+            true -> Color.argb(0xE6, 0x14, 0x16, 0x1A)
+            false -> Color.argb(0xE6, 0xFF, 0xFF, 0xFF)
+            null -> ContextCompat.getColor(this, R.color.neo_on_surface)
+        }
+        val list = android.content.res.ColorStateList.valueOf(tint)
+        binding.ivMenuIcon.imageTintList = list
+        binding.btnQuickNewTab.imageTintList = list
+    }
+
+    /** 玻璃背景尺寸同步为 dock 实测大小（dock 高度随顶栏模式/按钮缩放动态变化）。 */
+    private fun syncDockGlassBounds() {
+        val w = binding.bottomBarDock.width
+        val h = binding.bottomBarDock.height
+        if (w <= 0 || h <= 0) return
+        val lp = binding.dockGlass.layoutParams as FrameLayout.LayoutParams
+        if (lp.width != w || lp.height != h) {
+            lp.width = w
+            lp.height = h
+            binding.dockGlass.layoutParams = lp
+        }
     }
 
     /** 地址栏胶囊的玻璃背景；顶栏模式下同样扁平化，与顶栏融为一体。 */
@@ -546,8 +691,42 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     @SuppressLint("ClickableViewAccessibility")
     private fun setupBottomBarAndGestures() {
-        applyDockGlassBackground(false)
+        updateDockGlassMode()
         applyAddressPillBackground(false)
+        binding.bottomBarDock.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            syncDockGlassBounds()
+        }
+
+        binding.btnSeekBack.setOnClickListener {
+            HapticHelper.tick(it)
+            currentTab()?.evaluateScript(seekVideoJs(-10), null)
+        }
+        binding.btnSeekFwd.setOnClickListener {
+            HapticHelper.tick(it)
+            currentTab()?.evaluateScript(seekVideoJs(10), null)
+        }
+        binding.btnVideoPlayPause.setOnClickListener {
+            HapticHelper.tick(it)
+            currentTab()?.evaluateScript(toggleVideoJs(), null)
+            videoBarShowingPause = !videoBarShowingPause
+            binding.btnVideoPlayPause.setImageResource(
+                if (videoBarShowingPause) R.drawable.ic_pause else R.drawable.ic_play
+            )
+        }
+        binding.btnVideoSpeed.setOnClickListener { anchor ->
+            HapticHelper.tick(anchor)
+            val rates = floatArrayOf(0.8f, 1f, 1.25f, 1.7f, 1.75f, 2f)
+            val popup = android.widget.PopupMenu(this, anchor)
+            rates.forEachIndexed { i, rate -> popup.menu.add(i, i, i, formatSpeed(rate)) }
+            popup.setOnMenuItemClickListener { mi ->
+                val rate = rates[mi.itemId]
+                videoBarSpeed = rate
+                binding.btnVideoSpeed.text = formatSpeed(rate)
+                currentTab()?.evaluateScript(speedVideoJs(rate), null)
+                true
+            }
+            popup.show()
+        }
 
         binding.btnQuickNewTab.setOnClickListener {
             HapticHelper.tick(it)
@@ -1442,8 +1621,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         scaleHeight(binding.btnDockSettings, 36)
         scaleHeight(binding.addressBarPill, 40)
         scaleWidthHeight(binding.btnQuickNewTab, 34, 34)
-        scaleWidthHeight(binding.btnTabs, 34, 34)
-        scaleWidthHeight(binding.tvTabCount, 21, 21)
+        scaleWidthHeight(binding.btnTabs, 51, 51)
+        scaleWidthHeight(binding.tvTabCount, 32, 32)
         scaleWidthHeight(binding.btnMenu, 30, 34)
         scaleWidthHeight(binding.ivMenuIcon, 18, 18)
     }
@@ -1464,7 +1643,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         binding.bottomBar.translationY = 0f
         binding.bottomBar.alpha = 1f
         isBottomBarHidden = false
-        applyDockGlassBackground(settings.matrixThemeEnabled)
+        updateDockGlassMode()
         applyAddressPillBackground(settings.matrixThemeEnabled)
         binding.rootContainer.requestApplyInsets()
         syncUiToActiveTab()
@@ -1527,14 +1706,21 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
         // Bottom dock & address bar (Liquid Glass + Matrix Theme adaptation)
         binding.bottomBarDock.backgroundTintList = null
-        applyDockGlassBackground(enabled)
+        updateDockGlassMode()
         binding.addressBarPill.backgroundTintList = null
         applyAddressPillBackground(enabled)
         binding.tvAddressTitle.setTextColor(if (enabled) MatrixThemeManager.TEXT_PRIMARY else onSurface)
+        val seekTint = android.content.res.ColorStateList.valueOf(
+            if (enabled) MatrixThemeManager.TEXT_PRIMARY else onSurface
+        )
+        binding.btnSeekBack.setTextColor(seekTint)
+        binding.btnSeekFwd.setTextColor(seekTint)
+        binding.btnVideoSpeed.setTextColor(seekTint)
         val iconTint = android.content.res.ColorStateList.valueOf(
             if (enabled) MatrixThemeManager.TEXT_PRIMARY else onSurface
         )
         binding.btnQuickNewTab.imageTintList = iconTint
+        binding.btnVideoPlayPause.imageTintList = iconTint
         binding.ivMenuIcon.imageTintList = android.content.res.ColorStateList.valueOf(
             if (enabled) MatrixThemeManager.ACCENT_CYAN else onSurface
         )
@@ -1640,6 +1826,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 applyMatrixTheme(settings)
                 applyDockButtonScale(settings)
                 applyTopBarMode(settings)
+                BuiltinAdExtension.sync(this@MainActivity, app.geckoRuntime, settings)
             }
         }
         lifecycleScope.launch {
@@ -1757,6 +1944,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     private fun switchToTab(index: Int) {
         if (index !in tabs.indices) return
+        if (::binding.isInitialized) setVideoBarVisible(false)
+        scheduleTabSessionSave()
         currentTab()?.refreshThumbnail()
         activeTabIndex = index
         tabs.forEachIndexed { i, tab ->
@@ -1822,6 +2011,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             binding.startPageOverlay.visibility = View.VISIBLE
             tab.surfaceView.visibility = View.GONE
             binding.viewAddressProgress.visibility = View.GONE
+            setVideoBarVisible(false)
             binding.tvAddressTitle.text =
                 if (tab.isIncognito) getString(R.string.home_incognito_title) else getString(R.string.search_hint)
         } else {
@@ -1863,6 +2053,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
         updateBackCallbackState()
         updateMatrixGlitchState()
+        updateDockGlassMode()
     }
 
     private fun updateTabBadge() {
@@ -2213,6 +2404,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             MatrixThemeManager.styleChip(b.chipToggleAdBlock, true)
             MatrixThemeManager.styleChip(b.chipToggleNoImage, true)
             MatrixThemeManager.styleChip(b.chipToggleAi, true)
+            MatrixThemeManager.styleChip(b.chipTogglePick, true)
             val cardParent = b.menuGrid.parent as? View
             cardParent?.let { MatrixThemeManager.applyCardColors(it, true, R.drawable.bg_card, cornerDp = 20f) }
         }
@@ -2266,6 +2458,23 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             val next = !app.browserRepository.settings.value.aiGlobalEnabled
             app.browserRepository.updateSettings { it.copy(aiGlobalEnabled = next) }
             syncUiToActiveTab()
+        }
+        b.chipTogglePick.isChecked = pickerActiveTabId == tab?.id
+        b.chipTogglePick.setOnClickListener {
+            val t = currentTab()
+            dialog.dismiss()
+            if (t == null || t.isHome) {
+                Toast.makeText(this, R.string.pick_need_page, Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            if (pickerActiveTabId == t.id) {
+                pickerActiveTabId = -1
+                DeepAdFilter.exitPicker(t)
+            } else {
+                pickerActiveTabId = t.id
+                DeepAdFilter.enterPicker(t)
+                Toast.makeText(this, R.string.pick_hint, Toast.LENGTH_SHORT).show()
+            }
         }
 
         val isBookmarked = tab != null && !tab.isHome && app.browserRepository.isBookmarked(tab.currentUrl)
@@ -2734,6 +2943,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     }
 
     override fun onTabUrlChanged(tabId: Int, url: String) {
+        scheduleTabSessionSave()
         if (currentTab()?.id == tabId) {
             syncUiToActiveTab()
             updateMediaPolling()
@@ -2780,6 +2990,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             binding.amoInstallBanner.visibility = View.GONE
             lastAiPromptCheckedKey = null
             hideFloatingAiPrompt()
+            setVideoBarVisible(false)
             syncUiToActiveTab()
         }
     }
@@ -2787,6 +2998,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     override fun onTabPageCommitVisible(tabId: Int, url: String) {
         val tab = tabs.firstOrNull { it.id == tabId } ?: return
         DarkReaderEngine.applyToTab(this, tab, app.browserRepository.settings.value)
+        DeepAdFilter.applyToTab(tab, url, app.browserRepository.settings.value)
         if (currentTab()?.id == tabId) {
             updateMatrixGlitchState()
         }
@@ -2795,6 +3007,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     override fun onTabPageFinished(tabId: Int, url: String) {
         val tab = tabs.firstOrNull { it.id == tabId } ?: return
         DarkReaderEngine.applyToTab(this, tab, app.browserRepository.settings.value)
+        DeepAdFilter.applyToTab(tab, url, app.browserRepository.settings.value)
         if (!tab.isIncognito) {
             app.browserRepository.addHistory(tab.title, url)
         }
@@ -2968,6 +3181,12 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     }
 
     override fun onJsPrompt(message: String, defaultValue: String, onResult: (String?) -> Unit) {
+        val picked = DeepAdFilter.parsePickerMessage(message)
+        if (picked != null) {
+            onResult("")
+            runOnUiThread { handlePickedFilterRule(picked) }
+            return
+        }
         val input = EditText(this).apply { setText(defaultValue) }
         MaterialAlertDialogBuilder(this)
             .setMessage(message)
@@ -2976,6 +3195,24 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             .setNegativeButton("取消") { _, _ -> onResult(null) }
             .setOnCancelListener { onResult(null) }
             .show()
+    }
+
+    private fun handlePickedFilterRule(rule: com.neo.browser.data.FilterRuleItem) {
+        val repo = app.browserRepository
+        val exists = repo.settings.value.customFilterRules.any {
+            it.host == rule.host && it.selector == rule.selector
+        }
+        if (exists) {
+            Toast.makeText(this, R.string.pick_dup, Toast.LENGTH_SHORT).show()
+        } else {
+            repo.updateSettings { it.copy(customFilterRules = it.customFilterRules + rule) }
+            Toast.makeText(this, R.string.pick_added, Toast.LENGTH_SHORT).show()
+        }
+        pickerActiveTabId = -1
+        currentTab()?.let {
+            if (!it.isHome) DeepAdFilter.exitPicker(it)
+            if (!it.isHome) DeepAdFilter.applyToTab(it, it.currentUrl, repo.settings.value)
+        }
     }
 
     override fun onThemeColorChanged(tabId: Int, color: Int) {
@@ -3042,8 +3279,57 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         }
     }
 
+    /**
+     * 视频控制条可见性：页面存在媒体元素即显示，暂停后保持显示；
+     * 仅在页面跳转/刷新/切标签/回主页时还原地址栏。
+     */
+    private var videoBarActive = false
+    private var videoBarShowingPause = false
+    private var videoBarSpeed = 1f
+
+    private fun setVideoBarVisible(active: Boolean) {
+        videoBarActive = active
+        val show = active && currentTab()?.isHome != true
+        binding.tvAddressTitle.visibility = if (show) View.GONE else View.VISIBLE
+        binding.videoControlRow.visibility = if (show) View.VISIBLE else View.GONE
+        if (!active) {
+            videoBarSpeed = 1f
+            binding.btnVideoSpeed.text = "1x"
+            videoBarShowingPause = false
+            binding.btnVideoPlayPause.setImageResource(R.drawable.ic_play)
+        }
+    }
+
+    private fun setVideoBarPlaying(playing: Boolean) {
+        videoBarShowingPause = playing
+        binding.btnVideoPlayPause.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+    }
+
+    private val videoFindJs =
+        "var m=null;var els=document.querySelectorAll('video');" +
+                "for(var i=0;i<els.length;i++){var e=els[i];if(!e.paused){m=e;break}}" +
+                "if(!m&&els.length>0)m=els[0];"
+
+    private fun seekVideoJs(deltaSec: Int): String =
+        "(function(){try{" + videoFindJs +
+                "if(m&&isFinite(m.currentTime)){var t=m.currentTime+" + deltaSec + ";" +
+                "if(t<0)t=0;var d=m.duration;if(isFinite(d)&&d>0&&t>d-0.5)t=d-0.5;" +
+                "m.currentTime=t;}}catch(e){}})();"
+
+    private fun toggleVideoJs(): String =
+        "(function(){try{" + videoFindJs +
+                "if(m){if(m.paused){var p=m.play();if(p&&p.catch)p.catch(function(){});}else{m.pause();}}" +
+                "}catch(e){}})();"
+
+    private fun speedVideoJs(rate: Float): String =
+        "(function(){try{" + videoFindJs + "if(m){m.playbackRate=$rate;}}catch(e){}})();"
+
+    private fun formatSpeed(rate: Float): String =
+        if (rate % 1f == 0f) "${rate.toInt()}x" else "${rate}x"
+
     private fun handleWebMediaState(tab: BrowserTab, result: String?) {
         if (result.isNullOrBlank() || result == "null") {
+            if (currentTab()?.id == tab.id) setVideoBarVisible(false)
             // 页面无媒体：若系统会话仍在暂停态则释放，播放态则降为暂停
             if (systemMediaSession != null && systemMediaTabId == tab.id) {
                 if (lastWebMediaPlaying) {
@@ -3068,6 +3354,10 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             val vw = o.optInt("vw", 0)
             val vh = o.optInt("vh", 0)
             lastVideoPlaying = playing && tag == "VIDEO" && vw > 0 && vh > 0
+            if (currentTab()?.id == tab.id) {
+                setVideoBarVisible(true)
+                setVideoBarPlaying(playing)
+            }
             lastPipAspect = if (vw > 0 && vh > 0) Rational(vw, vh) else null
             ensureSystemMediaSession(tab.id)
             updateSystemMediaMetadata(tab.title, null, durationMs)
@@ -3084,6 +3374,10 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         durationMs: Long
     ) {
         val tab = tabs.firstOrNull { it.id == tabId } ?: return
+        if (currentTab()?.id == tabId) {
+            setVideoBarVisible(true)
+            setVideoBarPlaying(playing)
+        }
         if (playing) {
             ensureSystemMediaSession(tabId)
             updateSystemMediaMetadata(title?.takeIf { it.isNotBlank() } ?: tab.title, artist, durationMs)
@@ -3229,6 +3523,110 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             if (currentTab()?.isHome == true) {
                 binding.tvStartAdCount.text = getString(R.string.blocked_ads_fmt, blockedAdsCount)
             }
+            mediaPollHandler.removeCallbacks(adCountPersistRunnable)
+            mediaPollHandler.postDelayed(adCountPersistRunnable, 3000)
+        }
+    }
+
+    /** 拦截计数防抖落盘，避免高频请求逐个写文件。 */
+    private val adCountPersistRunnable = Runnable {
+        if (::app.isInitialized) {
+            app.browserRepository.updateSettings { it.copy(blockedAdsTotal = blockedAdsCount) }
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        mediaPollHandler.removeCallbacks(adCountPersistRunnable)
+        if (::app.isInitialized) {
+            app.browserRepository.updateSettings { it.copy(blockedAdsTotal = blockedAdsCount) }
+            persistTabSessionNow()
+        }
+    }
+
+    /**
+     * Gecko 内核的请求级广告拦截由 AdGuard（真实 WebExtension DNR）承担：
+     * 预装资产里的 AdGuard XPI 若未装入 Gecko runtime 则自动安装；
+     * 同时清理已停用的内置过滤扩展，避免叠加。
+     */
+    private fun ensureGeckoAdGuard() {
+        val rt = app.geckoRuntime ?: return
+        // GeckoResult 必须在有 Looper 的线程上调用（Dispatchers.IO 会抛
+        // IllegalThreadStateException），插件内部已统一切主线程，此处直接在主调度器发起；
+        // 仅 24MB 资产拷贝放 IO。
+        lifecycleScope.launch {
+            try {
+                rt.listExtensions { exts ->
+                    try {
+                        if (exts.none { it.id.contains("adguard", ignoreCase = true) }) {
+                            val asset = File(cacheDir, "adguard-adblocker.xpi")
+                            // 资产拷贝与安装流程整体放 IO（installXpiFile 内部自行切线程）
+                            lifecycleScope.launch(Dispatchers.IO) {
+                                try {
+                                    if (!asset.exists()) {
+                                        runCatching {
+                                            assets.open("extensions/adguard-adblocker.xpi").use { input ->
+                                                asset.outputStream().use { input.copyTo(it) }
+                                            }
+                                        }
+                                    }
+                                    if (asset.exists()) {
+                                        rt.installXpiFile(asset) { ok, name ->
+                                            android.util.Log.i("NeoAdGuard", "gecko adguard install ok=$ok name=$name")
+                                        }
+                                    }
+                                } catch (t: Throwable) {
+                                    android.util.Log.w("NeoAdGuard", "install flow failed", t)
+                                }
+                            }
+                        }
+                        if (exts.any { it.id == com.neo.browser.browser.BuiltinAdExtension.EXT_ID }) {
+                            rt.uninstallExtension(com.neo.browser.browser.BuiltinAdExtension.EXT_ID) { ok ->
+                                if (ok) File(filesDir, "browser_data/builtin_adfilter_v1").delete()
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        android.util.Log.w("NeoAdGuard", "ensure flow failed", t)
+                    }
+                }
+            } catch (t: Throwable) {
+                android.util.Log.w("NeoAdGuard", "listExtensions failed", t)
+            }
+        }
+    }
+
+    // --- 标签页会话持久化（类 Firefox/Chrome 会话恢复） ---
+
+    private fun persistTabSessionNow() {
+        val list = tabs.filter { !it.isIncognito }
+            .map { it.currentUrl }
+            .filter { it.isNotBlank() && it != BrowserTab.HOME_URL }
+        if (list.isNotEmpty()) {
+            val activeIdx = list.indexOf(currentTab()?.currentUrl)
+            TabSessionStore.save(this, list, if (activeIdx >= 0) activeIdx else 0)
+        } else {
+            TabSessionStore.clear(this)
+        }
+    }
+
+    private fun scheduleTabSessionSave() {
+        mediaPollHandler.removeCallbacks(tabSessionSaveRunnable)
+        mediaPollHandler.postDelayed(tabSessionSaveRunnable, 1500)
+    }
+
+    private val tabSessionSaveRunnable = Runnable { persistTabSessionNow() }
+
+    /** 从会话记录恢复非无痕标签页；无记录时回主页。 */
+    private fun restoreSessionOrHome() {
+        val saved = TabSessionStore.load(this)
+        val urls = saved.urls
+        if (app.browserRepository.settings.value.restoreTabsOnStart && urls.isNotEmpty()) {
+            val active = saved.active.coerceIn(0, urls.size - 1)
+            urls.forEachIndexed { i, url ->
+                openNewTab(url, incognito = false, switchTo = i == active)
+            }
+        } else {
+            openNewTab(BrowserTab.HOME_URL, incognito = false, switchTo = true)
         }
     }
 
@@ -3267,6 +3665,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         if (idx < 0) return
         if (systemMediaTabId == tabId) releaseSystemMediaSession()
         val target = tabs.removeAt(idx)
+        scheduleTabSessionSave()
         if (!target.isHome) closedTabUrls.addLast(target.currentUrl)
         binding.webViewContainer.removeView(target.surfaceView)
         target.destroy()

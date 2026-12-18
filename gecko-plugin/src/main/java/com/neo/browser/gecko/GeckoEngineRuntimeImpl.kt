@@ -30,6 +30,13 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime {
     private var appCtx: Context? = null
     private val activeExtensions = LinkedHashMap<String, WebExtension>()
 
+    /**
+     * GeckoResult 依赖创建线程的 Looper 派发回调，在无线程 Looper 的后台线程
+     * （如 Dispatchers.IO）调用会抛 IllegalThreadStateException("Must have a Handler")。
+     * 所有 WebExtensionController 调用统一经此切到主线程执行。
+     */
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     override fun initialize(appContext: Context) {
         if (runtime != null) return
         appCtx = appContext.applicationContext
@@ -161,17 +168,24 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime {
             callback(false)
             return
         }
-        val ext = activeExtensions[extId]
-        if (ext == null) {
-            callback(false)
-            return
+        mainHandler.post {
+            val ext = activeExtensions[extId]
+            if (ext == null) {
+                callback(false)
+                return@post
+            }
+            try {
+                rt.webExtensionController.uninstall(ext).accept({
+                    activeExtensions.remove(extId)
+                    callback(true)
+                }, {
+                    callback(false)
+                })
+            } catch (t: Throwable) {
+                Log.w(TAG, "uninstallExtension failed", t)
+                callback(false)
+            }
         }
-        rt.webExtensionController.uninstall(ext).accept({
-            activeExtensions.remove(extId)
-            callback(true)
-        }, {
-            callback(false)
-        })
     }
 
     override fun setExtensionEnabled(extId: String, enabled: Boolean, callback: (Boolean) -> Unit) {
@@ -179,24 +193,37 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime {
             callback(false)
             return
         }
-        val ext = activeExtensions[extId]
-        if (ext == null) {
-            callback(false)
-            return
-        }
-        val op = if (enabled) {
-            rt.webExtensionController.enable(ext, org.mozilla.geckoview.WebExtensionController.EnableSource.USER)
-        } else {
-            rt.webExtensionController.disable(ext, org.mozilla.geckoview.WebExtensionController.EnableSource.USER)
-        }
-        op.accept({ updated ->
-            if (updated != null) {
-                activeExtensions[updated.id] = updated
+        mainHandler.post {
+            val ext = activeExtensions[extId]
+            if (ext == null) {
+                callback(false)
+                return@post
             }
-            callback(true)
-        }, {
-            callback(false)
-        })
+            try {
+                val op = if (enabled) {
+                    rt.webExtensionController.enable(
+                        ext,
+                        org.mozilla.geckoview.WebExtensionController.EnableSource.USER
+                    )
+                } else {
+                    rt.webExtensionController.disable(
+                        ext,
+                        org.mozilla.geckoview.WebExtensionController.EnableSource.USER
+                    )
+                }
+                op.accept({ updated ->
+                    if (updated != null) {
+                        activeExtensions[updated.id] = updated
+                    }
+                    callback(true)
+                }, {
+                    callback(false)
+                })
+            } catch (t: Throwable) {
+                Log.w(TAG, "setExtensionEnabled failed", t)
+                callback(false)
+            }
+        }
     }
 
     override fun listExtensions(callback: (List<GeckoExtensionInfo>) -> Unit) {
@@ -204,23 +231,30 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime {
             callback(emptyList())
             return
         }
-        rt.webExtensionController.list().accept({ exts ->
-            activeExtensions.clear()
-            val result = exts?.map { ext ->
-                activeExtensions[ext.id] = ext
-                GeckoExtensionInfo(
-                    id = ext.id,
-                    name = ext.metaData.name ?: ext.id,
-                    version = ext.metaData.version ?: "",
-                    enabled = ext.metaData.enabled,
-                    hasAction = true,
-                    optionsUrl = ext.metaData.optionsPageUrl
-                )
-            } ?: emptyList()
-            callback(result)
-        }, {
-            callback(emptyList())
-        })
+        mainHandler.post {
+            try {
+                rt.webExtensionController.list().accept({ exts ->
+                    activeExtensions.clear()
+                    val result = exts?.map { ext ->
+                        activeExtensions[ext.id] = ext
+                        GeckoExtensionInfo(
+                            id = ext.id,
+                            name = ext.metaData.name ?: ext.id,
+                            version = ext.metaData.version ?: "",
+                            enabled = ext.metaData.enabled,
+                            hasAction = true,
+                            optionsUrl = ext.metaData.optionsPageUrl
+                        )
+                    } ?: emptyList()
+                    callback(result)
+                }, {
+                    callback(emptyList())
+                })
+            } catch (t: Throwable) {
+                Log.w(TAG, "listExtensions failed", t)
+                callback(emptyList())
+            }
+        }
     }
 
     override fun triggerExtensionAction(extId: String) {

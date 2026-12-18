@@ -18,6 +18,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.neo.browser.NeoApp
 import com.neo.browser.R
 import com.neo.browser.browser.DarkReaderEngine
+import com.neo.browser.data.BrowserRepository
 import com.neo.browser.data.LocaleHelper
 import com.neo.browser.data.SearchEngine
 import com.neo.browser.data.UserAgentPreset
@@ -25,6 +26,7 @@ import com.neo.browser.databinding.ActivitySettingsBinding
 import com.neo.browser.engine.EngineType
 import com.neo.browser.engine.GeckoPluginLoader
 import com.neo.browser.engine.PasskeyHookManager
+import com.neo.browser.security.AppLockManager
 import com.neo.browser.update.OtaUpdateManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
@@ -40,6 +42,15 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var binding: ActivitySettingsBinding
     private var isDownloadingPlugin = false
     private var isDownloadingHook = false
+    private var suppressLockSwitch = false
+
+    private fun lockTimeoutLabel(sec: Int): String = when (sec) {
+        0 -> getString(R.string.lock_t_0)
+        30 -> getString(R.string.lock_t_30)
+        300 -> getString(R.string.lock_t_300)
+        900 -> getString(R.string.lock_t_900)
+        else -> getString(R.string.lock_t_120)
+    }
 
     private val pluginHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -96,6 +107,16 @@ class SettingsActivity : AppCompatActivity() {
                 binding.swAdBlock.isChecked = s.adBlockEnabled
                 binding.swEdgeSwipe.isChecked = s.edgeSwipeNavigation
                 binding.swTopBarMode.isChecked = s.topBarModeEnabled
+                suppressLockSwitch = true
+                binding.swFingerprintLock.isChecked = s.fingerprintLockEnabled
+                suppressLockSwitch = false
+                binding.rowFingerprintLock.visibility =
+                    if (com.neo.browser.security.AppLockManager.FORCE_DISABLED) View.GONE else View.VISIBLE
+                binding.rowLockTimeout.visibility = if (s.fingerprintLockEnabled) View.VISIBLE else View.GONE
+                binding.tvLockTimeoutValue.text = lockTimeoutLabel(s.fingerprintLockTimeoutSec)
+                binding.rowPasskeyButtons.visibility =
+                    if (s.passkeySupportEnabled) View.VISIBLE else View.GONE
+                binding.tvCustomRulesCount.text = "${s.customFilterRules.size}"
                 binding.swAdaptiveDark.isChecked = s.adaptiveDarkModeEnabled
                 binding.swDarkWeb.isChecked = s.forceDarkWeb
                 binding.tvDarkWhitelistCount.text = getString(R.string.whitelist_count_fmt, s.darkModeWhitelist.size)
@@ -181,6 +202,89 @@ class SettingsActivity : AppCompatActivity() {
         binding.swTopBarMode.setOnCheckedChangeListener { _, checked ->
             repo.updateSettings { it.copy(topBarModeEnabled = checked) }
         }
+        binding.swFingerprintLock.setOnCheckedChangeListener { _, checked ->
+            if (suppressLockSwitch) return@setOnCheckedChangeListener
+            if (checked) {
+                if (!AppLockManager.biometricSupported(this)) {
+                    Toast.makeText(this, R.string.lock_unsupported, Toast.LENGTH_SHORT).show()
+                    suppressLockSwitch = true
+                    binding.swFingerprintLock.isChecked = false
+                    suppressLockSwitch = false
+                    return@setOnCheckedChangeListener
+                }
+                AppLockManager.promptAuth(this, getString(R.string.lock_setting_title)) { ok ->
+                    runOnUiThread {
+                        if (!ok) {
+                            suppressLockSwitch = true
+                            binding.swFingerprintLock.isChecked = false
+                            suppressLockSwitch = false
+                            return@runOnUiThread
+                        }
+                        // KeyStore 生成/加密可能较慢（StrongBox 探测），放 IO 线程避免卡 UI
+                        binding.swFingerprintLock.isEnabled = false
+                        lifecycleScope.launch(Dispatchers.IO) {
+                            val okKey = AppLockManager.ensureKey()
+                            if (okKey) {
+                                repo.sealAll(this@SettingsActivity)
+                                repo.updateSettings { it.copy(fingerprintLockEnabled = true) }
+                            }
+                            withContext(Dispatchers.Main) {
+                                binding.swFingerprintLock.isEnabled = true
+                                if (!okKey) {
+                                    Toast.makeText(this@SettingsActivity, R.string.lock_key_failed, Toast.LENGTH_SHORT)
+                                        .show()
+                                    suppressLockSwitch = true
+                                    binding.swFingerprintLock.isChecked = false
+                                    suppressLockSwitch = false
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                AppLockManager.promptAuth(this, getString(R.string.lock_setting_title)) { ok ->
+                    runOnUiThread {
+                        if (ok) {
+                            binding.swFingerprintLock.isEnabled = false
+                            lifecycleScope.launch(Dispatchers.IO) {
+                                repo.unsealAll(this@SettingsActivity)
+                                repo.updateSettings { it.copy(fingerprintLockEnabled = false) }
+                                withContext(Dispatchers.Main) {
+                                    binding.swFingerprintLock.isEnabled = true
+                                }
+                            }
+                        } else {
+                            suppressLockSwitch = true
+                            binding.swFingerprintLock.isChecked = true
+                            suppressLockSwitch = false
+                        }
+                    }
+                }
+            }
+        }
+        binding.rowLockTimeout.setOnClickListener {
+            val options = listOf(
+                0 to R.string.lock_t_0,
+                30 to R.string.lock_t_30,
+                120 to R.string.lock_t_120,
+                300 to R.string.lock_t_300,
+                900 to R.string.lock_t_900
+            )
+            val labels = options.map { getString(it.second) }.toTypedArray()
+            val curIdx = options.indexOfFirst { it.first == repo.settings.value.fingerprintLockTimeoutSec }
+                .coerceAtLeast(0)
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.lock_timeout_title)
+                .setSingleChoiceItems(labels, curIdx) { d, which ->
+                    val sec = options[which].first
+                    if (repo.settings.value.fingerprintLockTimeoutSec != sec) {
+                        repo.updateSettings { it.copy(fingerprintLockTimeoutSec = sec) }
+                        repo.updateLockTimeout(this, sec)
+                    }
+                    d.dismiss()
+                }
+                .show()
+        }
         binding.swAdaptiveDark.setOnCheckedChangeListener { _, checked ->
             if (repo.settings.value.adaptiveDarkModeEnabled != checked) {
                 repo.updateSettings { it.copy(adaptiveDarkModeEnabled = checked) }
@@ -195,6 +299,9 @@ class SettingsActivity : AppCompatActivity() {
         }
         binding.rowDarkWhitelist.setOnClickListener {
             showDarkWhitelistDialog(repo)
+        }
+        binding.rowCustomRules.setOnClickListener {
+            showCustomRulesDialog(repo)
         }
         binding.swAiAutoPrompt.setOnCheckedChangeListener { _, checked ->
             repo.updateSettings { it.copy(aiAutoPromptEnabled = checked) }
@@ -624,13 +731,75 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    /** 自定义过滤规则管理：列表 + 逐条删除。 */
+    private fun showCustomRulesDialog(repo: BrowserRepository) {
+        val rules = repo.settings.value.customFilterRules
+        if (rules.isEmpty()) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle(R.string.custom_rules_title)
+                .setMessage(R.string.custom_rules_empty)
+                .setPositiveButton(R.string.custom_rules_done, null)
+                .show()
+            return
+        }
+        val scroll = android.widget.ScrollView(this)
+        val container = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 24)
+        }
+
+        fun rebuild() {
+            container.removeAllViews()
+            val current = repo.settings.value.customFilterRules
+            current.forEachIndexed { index, rule ->
+                val row = android.widget.LinearLayout(this).apply {
+                    orientation = android.widget.LinearLayout.HORIZONTAL
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                }
+                val text = android.widget.TextView(this).apply {
+                    layoutParams = android.widget.LinearLayout.LayoutParams(
+                        0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f
+                    )
+                    text = "${rule.host}\n${rule.selector}"
+                    textSize = 12f
+                    setTextColor(
+                        androidx.core.content.ContextCompat.getColor(
+                            this@SettingsActivity,
+                            R.color.neo_on_surface
+                        )
+                    )
+                }
+                val del = android.widget.ImageButton(this).apply {
+                    layoutParams = android.widget.LinearLayout.LayoutParams(
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                    setImageResource(R.drawable.ic_delete)
+                    background = null
+                    contentDescription = getString(R.string.delete_item)
+                    setOnClickListener {
+                        repo.updateSettings {
+                            it.copy(customFilterRules = it.customFilterRules.filterIndexed { i, _ -> i != index })
+                        }
+                        rebuild()
+                    }
+                }
+                row.addView(text)
+                row.addView(del)
+                container.addView(row)
+            }
+        }
+        rebuild()
+        scroll.addView(container)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.custom_rules_title)
+            .setView(scroll)
+            .setPositiveButton(R.string.custom_rules_done, null)
+            .show()
+    }
+
     private fun updatePasskeyUi() {
         val installed = PasskeyHookManager.isHookInstalled(this)
-        binding.tvPasskeyHookStatus.text = if (installed) {
-            getString(R.string.passkey_hook_status_installed)
-        } else {
-            getString(R.string.passkey_hook_status_missing)
-        }
         binding.btnPasskeyUninstall.visibility = if (installed) View.VISIBLE else View.GONE
     }
 
@@ -639,7 +808,6 @@ class SettingsActivity : AppCompatActivity() {
         isDownloadingHook = true
         binding.btnPasskeyInstall.isEnabled = false
         binding.btnPasskeyInstall.text = getString(R.string.downloading_ellipsis)
-        binding.tvPasskeyHookStatus.text = getString(R.string.passkey_downloading)
         val url = PasskeyHookManager.getHookDownloadUrl(this)
         lifecycleScope.launch(Dispatchers.IO) {
             try {

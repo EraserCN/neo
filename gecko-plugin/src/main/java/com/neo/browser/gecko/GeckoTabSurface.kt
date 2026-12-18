@@ -11,6 +11,7 @@ import com.neo.browser.engine.EngineTabSurface
 import com.neo.browser.engine.EngineType
 import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
 import org.mozilla.geckoview.GeckoSession
@@ -39,6 +40,15 @@ class GeckoTabSurface(
 
     override val view: View
         get() = geckoView
+
+    init {
+        // 内容拦截计数：Gecko 内核被拦截的请求上报给 UI 层统计
+        session.setContentBlockingDelegate(object : ContentBlocking.Delegate {
+            override fun onContentBlocked(session: GeckoSession, event: ContentBlocking.BlockEvent) {
+                callbacks.onBlockedAdIncrement()
+            }
+        })
+    }
 
     private var currentUrl: String? = null
     private var currentTitle: String? = null

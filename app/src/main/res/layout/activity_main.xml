@@ -649,6 +649,13 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent">
 
+        <!-- 液态玻璃库背景（仅底栏模式 + 非 Matrix 时启用，尺寸由代码同步为 dock 实际大小） -->
+        <com.example.liquidglass.LiquidGlassView
+            android:id="@+id/dockGlass"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:visibility="gone" />
+
         <LinearLayout
             android:id="@+id/bottomBarDock"
             android:layout_width="match_parent"
@@ -751,6 +758,70 @@
                         android:text="@string/search_hint"
                         android:textColor="@color/neo_on_surface"
                         android:textSize="14sp" />
+
+                    <!-- 视频播放控制条：播放视频时替换网页标题显示 -->
+                    <LinearLayout
+                        android:id="@+id/videoControlRow"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:id="@+id/btnSeekBack"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="?attr/selectableItemBackgroundBorderless"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="-10s"
+                            android:textColor="@color/neo_on_surface"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+
+                        <ImageButton
+                            android:id="@+id/btnVideoPlayPause"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="?attr/selectableItemBackgroundBorderless"
+                            android:contentDescription="@string/video_play_pause"
+                            android:padding="12dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/ic_pause" />
+
+                        <TextView
+                            android:id="@+id/btnSeekFwd"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="?attr/selectableItemBackgroundBorderless"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="+10s"
+                            android:textColor="@color/neo_on_surface"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/btnVideoSpeed"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:background="?attr/selectableItemBackgroundBorderless"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:gravity="center"
+                            android:text="1x"
+                            android:textColor="@color/neo_on_surface"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
             </FrameLayout>
 
@@ -769,21 +840,21 @@
             <!-- Tab Count Pill Button -->
             <FrameLayout
                 android:id="@+id/btnTabs"
-                android:layout_width="34dp"
-                android:layout_height="34dp"
+                android:layout_width="51dp"
+                android:layout_height="51dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:contentDescription="标签页">
 
                 <TextView
                     android:id="@+id/tvTabCount"
-                    android:layout_width="21dp"
-                    android:layout_height="21dp"
+                    android:layout_width="32dp"
+                    android:layout_height="32dp"
                     android:layout_gravity="center"
                     android:background="@drawable/bg_pill"
                     android:gravity="center"
                     android:text="1"
                     android:textColor="@color/neo_on_surface"
-                    android:textSize="11sp"
+                    android:textSize="16sp"
                     android:textStyle="bold" />
             </FrameLayout>
 

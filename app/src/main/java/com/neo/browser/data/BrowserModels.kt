@@ -106,5 +106,19 @@ data class BrowserSettings(
     val matrixThemeEnabled: Boolean = false,
     val matrixCrtEnabled: Boolean = true,
     val matrixGlitchEnabled: Boolean = true,
-    val passkeySupportEnabled: Boolean = false
+    val passkeySupportEnabled: Boolean = false,
+    /** 用户通过元素拾取器自定义的过滤规则（host 后缀匹配 + CSS 选择器）。 */
+    val customFilterRules: List<FilterRuleItem> = emptyList(),
+    /** 指纹锁：启用后 app 数据加密存储（密钥存 TEE），每次打开需验证。 */
+    val fingerprintLockEnabled: Boolean = false,
+    /** 指纹验证超时（秒）：0 表示每次打开都必须验证。 */
+    val fingerprintLockTimeoutSec: Int = 120,
+    /** 累计拦截广告次数（持久化）。 */
+    val blockedAdsTotal: Int = 0
+)
+
+/** 自定义过滤规则：host 为域名后缀匹配（如 youtube.com），selector 为 CSS 选择器。 */
+data class FilterRuleItem(
+    val host: String = "",
+    val selector: String = ""
 )
