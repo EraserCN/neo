@@ -26,8 +26,17 @@ class ChangelogActivity : AppCompatActivity() {
 
     private val releaseHistory = listOf(
         ReleaseNote(
-            version = "v1.0.14",
+            version = "v1.0.15",
             tag = "当前版本",
+            items = listOf(
+                "修复 Gecko 内核（Redpill）广告拦截：新增内置本地代理拦截管线，HTTP 网页按路径关键词拦截、HTTPS 按域名拦截，禁用 QUIC 防止流量绕过代理；修复代理隧道并发拆除导致的偶发崩溃，拦截计数正常持久化",
+                "英文界面补全：二级菜单、标签页标题与卡片、「无痕/当前」徽标、长按菜单与新建下载弹窗全面支持英文；界面语言选择持久化，重启后保持所选语言",
+                "AI 悬浮提示遵循全局 AI 开关，关闭 AI 功能后网页加载不再弹出总结提示"
+            )
+        ),
+        ReleaseNote(
+            version = "v1.0.14",
+            tag = "缩放与内存优化",
             items = listOf(
                 "System WebView 缩放体验优化：移动端 UA（默认手机 / iPhone Safari / Firefox Android）下关闭原生双指/双击缩放，桌面端 UA 保留缩放，并补充单元测试",
                 "离线缓存与内存释放优化：标签页休眠与缩略图缓存迁移至 cacheDir（随系统及设置页「清除缓存」统一回收）、冷启动自动清理旧进程残留缓存、无痕标签页隔离磁盘状态与缩略图；休眠时同步异步落盘并释放内存缩略图；WebView 按在线/离线/无痕动态切换 cacheMode，销毁时完整解绑监听器与 JS 桥接；低内存回调联动裁剪 Favicon 内存缓存并修复 MediaSession 回调中误留的重复代码与 Handler 泄漏",
