@@ -24,7 +24,7 @@
             android:backgroundTint="@color/neo_incognito_pill"
             android:paddingHorizontal="6dp"
             android:paddingVertical="2dp"
-            android:text="无痕"
+            android:text="@string/incognito_tag"
             android:textColor="#FFFFFF"
             android:textSize="9sp"
             android:visibility="gone" />
@@ -37,7 +37,7 @@
             android:background="@drawable/bg_badge"
             android:paddingHorizontal="6dp"
             android:paddingVertical="2dp"
-            android:text="当前"
+            android:text="@string/current_tag"
             android:textColor="#FFFFFF"
             android:textSize="9sp"
             android:visibility="gone" />
@@ -49,7 +49,7 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="新标签页"
+            android:text="@string/new_tab_title"
             android:textColor="@color/neo_on_surface"
             android:textSize="13sp"
             android:textStyle="bold" />

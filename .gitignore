@@ -25,3 +25,6 @@ update-manifest.json
 .kotlin/
 .tmp-shots/
 __pycache__/
+tmp_ag/
+media-test/
+app/release/

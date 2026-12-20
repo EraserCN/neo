@@ -41,6 +41,12 @@ object GeckoPluginLoader {
     }
 
     fun setPreferredEngine(context: Context, engineType: EngineType) {
+        android.util.Log.i(
+            "NeoDiag",
+            "setPreferredEngine -> $engineType (trace: ${
+                Thread.currentThread().stackTrace.take(6).joinToString(" | ") { it.methodName }
+            })"
+        )
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_PREFERRED_ENGINE, engineType.id)
@@ -60,12 +66,53 @@ object GeckoPluginLoader {
             .apply()
     }
 
+    /**
+     * 插件是否与主应用同签名。
+     * Android 15+（targetSdk 35）上 PackageManager.checkSignatures 已废弃且行为不可靠
+     * （实测同签名也返回 SIGNATURE_NO_MATCH=-3），改用 PackageInfoSignatures API；
+     * 旧版本回退 checkSignatures。
+     */
+    fun isPluginSignedLikeApp(context: Context): Boolean {
+        val pm = context.packageManager
+        // 1) Android 15+ 推荐 API（运行时反射，本地 SDK 可能没有编译期存根）
+        try {
+            val m = pm.javaClass.getMethod(
+                "getPackageInfoSignatures", String::class.java, Int::class.javaPrimitiveType
+            )
+
+            @Suppress("UNCHECKED_CAST")
+            val appSigs = m.invoke(pm, context.packageName, 0) as Array<String?>?
+
+            @Suppress("UNCHECKED_CAST")
+            val plugSigs = m.invoke(pm, PLUGIN_PACKAGE, 0) as Array<String?>?
+            val a = appSigs?.firstOrNull()
+            val b = plugSigs?.firstOrNull()
+            android.util.Log.i("NeoDiag", "getPackageInfoSignatures: a=${a?.hashCode()} b=${b?.hashCode()}")
+            if (a != null && b != null) return a == b
+        } catch (t: Throwable) {
+            android.util.Log.w("NeoDiag", "getPackageInfoSignatures path failed: ${t.javaClass.simpleName}")
+        }
+        // 2) 回退：GET_SIGNATURES 逐证书比对
+        return try {
+            @Suppress("DEPRECATION")
+            val appInfo = pm.getPackageInfo(context.packageName, PackageManager.GET_SIGNATURES)
+
+            @Suppress("DEPRECATION")
+            val plugInfo = pm.getPackageInfo(PLUGIN_PACKAGE, PackageManager.GET_SIGNATURES)
+            val a = appInfo.signatures?.firstOrNull() ?: return false
+            val b = plugInfo.signatures?.firstOrNull() ?: return false
+            android.util.Log.i("NeoDiag", "GET_SIGNATURES fallback: a=${a.hashCode()} b=${b.hashCode()} eq=${a == b}")
+            a == b
+        } catch (t: Throwable) {
+            android.util.Log.w("NeoDiag", "isPluginSignedLikeApp failed", t)
+            false
+        }
+    }
+
     fun isPluginInstalled(context: Context): Boolean {
         return try {
-            val pm = context.packageManager
-            pm.getPackageInfo(PLUGIN_PACKAGE, 0)
-            @Suppress("DEPRECATION")
-            pm.checkSignatures(context.packageName, PLUGIN_PACKAGE) == PackageManager.SIGNATURE_MATCH
+            context.packageManager.getPackageInfo(PLUGIN_PACKAGE, 0)
+            isPluginSignedLikeApp(context)
         } catch (_: Exception) {
             false
         }
@@ -131,9 +178,22 @@ object GeckoPluginLoader {
     }
 
     fun injectPluginIfNeeded(baseContext: Context) {
-        if (getPreferredEngine(baseContext) != EngineType.GECKO) return
+        var pref = getPreferredEngine(baseContext)
+        // 一次性迁移：旧版本因 checkSignatures 误判把偏好静默重置为 WEBVIEW，
+        // 但插件其实已安装且签名匹配 —— 恢复用户原本的 Gecko 偏好。
+        if (pref != EngineType.GECKO && isPluginInstalled(baseContext)) {
+            android.util.Log.i("NeoDiag", "migrating preferred engine WEBVIEW -> GECKO (plugin installed & signed)")
+            setPreferredEngine(baseContext, EngineType.GECKO)
+            pref = EngineType.GECKO
+        }
+        if (pref != EngineType.GECKO) return
         if (!isPluginInstalled(baseContext)) {
-            setPreferredEngine(baseContext, EngineType.WEBVIEW)
+            // 插件缺失/签名不符：本次会话回退 WebView，但保留用户偏好，
+            // 插件修复后无需用户手动重新切换。
+            android.util.Log.w(
+                "NeoDiag",
+                "gecko plugin unavailable (missing or signature mismatch), falling back to WebView for this session"
+            )
             return
         }
         try {
@@ -207,6 +267,7 @@ object GeckoPluginLoader {
             val nativeDirsField = pathListClass.getDeclaredField("nativeLibraryDirectories").apply {
                 isAccessible = true
             }
+
             @Suppress("UNCHECKED_CAST")
             val existingDirs = nativeDirsField.get(pathList) as MutableList<File>
             if (!existingDirs.contains(nativeFile)) {

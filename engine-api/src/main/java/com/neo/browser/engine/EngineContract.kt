@@ -59,18 +59,23 @@ interface EngineTabCallbacks {
         contentLength: Long,
         referer: String?
     )
+
     fun onXpiUrlIntercepted(url: String)
     fun onShowFileChooser(
         acceptTypes: Array<String>,
         allowMultiple: Boolean,
         onResult: (Array<Uri>?) -> Unit
     )
+
     fun onShowCustomView(view: View, onExit: () -> Unit)
     fun onHideCustomView()
     fun onJsAlert(message: String, onDone: () -> Unit)
     fun onJsConfirm(message: String, onResult: (Boolean) -> Unit)
     fun onJsPrompt(message: String, defaultValue: String, onResult: (String?) -> Unit)
     fun onBlockedAdIncrement()
+
+    /** 主框架页面加载失败通知。默认空实现。 */
+    fun onPageLoadError(url: String, description: String) {}
     fun onLongPressLinkOrImage(url: String?, imageUrl: String?)
     fun onThemeColorChanged(color: Int)
     fun onHistoryStateChanged(canGoBack: Boolean, canGoForward: Boolean)

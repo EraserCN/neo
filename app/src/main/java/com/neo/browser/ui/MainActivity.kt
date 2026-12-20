@@ -239,6 +239,15 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        blockedAdsCount = app.browserRepository.settings.value.blockedAdsTotal
+
+        // Gecko 本地代理拦截计数 → 复用已有拦截计数 UI/落盘管线
+        com.neo.browser.browser.GeckoAdProxy.blockedListener = { url ->
+            if (!isFinishing && !isDestroyed) {
+                runOnUiThread { onBlockedAdIncrement() }
+            }
+        }
+
         setupInsets()
         app.extensionManager.tabHost = this
 
@@ -2065,7 +2074,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         }
 
         binding.tvStartIncognitoBadge.visibility = if (tab.isIncognito) View.VISIBLE else View.GONE
-        binding.tvStartAdCount.visibility = View.GONE
+        binding.tvStartAdCount.visibility = if (tab.isHome) View.VISIBLE else View.GONE
+        binding.tvStartAdCount.text = getString(R.string.blocked_ads_fmt, blockedAdsCount)
         binding.startSearchBox.post { updateHomeDockSwap() }
         binding.btnQuickNewTab.visibility = if (tab.isHome) View.GONE else View.VISIBLE
 
@@ -2202,18 +2212,34 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
         val options = mutableListOf<Pair<String, () -> Unit>>()
         if (isLink && url != null) {
-            options.add("新标签页打开" to { openNewTab(url, tab.isIncognito, switchTo = true) })
-            options.add("后台标签页打开" to { openNewTab(url, tab.isIncognito, switchTo = false) })
-            options.add("复制链接地址" to { copyToClipboard(url) })
-            options.add("下载链接内容" to { showNewDownloadDialog(url, "", "", -1L, tab.currentUrl) })
+            options.add(getString(R.string.ctx_open_new_tab) to { openNewTab(url, tab.isIncognito, switchTo = true) })
+            options.add(getString(R.string.ctx_open_bg_tab) to { openNewTab(url, tab.isIncognito, switchTo = false) })
+            options.add(getString(R.string.ctx_copy_link) to { copyToClipboard(url) })
+            options.add(getString(R.string.ctx_download_link) to {
+                showNewDownloadDialog(
+                    url,
+                    "",
+                    "",
+                    -1L,
+                    tab.currentUrl
+                )
+            })
         }
         if (isImage && imageUrl != null) {
-            options.add("保存图片到下载" to { showNewDownloadDialog(imageUrl, "", "image/jpeg", -1L, tab.currentUrl) })
-            options.add("复制图片地址" to { copyToClipboard(imageUrl) })
+            options.add(getString(R.string.ctx_save_image) to {
+                showNewDownloadDialog(
+                    imageUrl,
+                    "",
+                    "image/jpeg",
+                    -1L,
+                    tab.currentUrl
+                )
+            })
+            options.add(getString(R.string.ctx_copy_image) to { copyToClipboard(imageUrl) })
         }
 
         app.extensionManager.contextMenus.value.forEach { menuItem ->
-            options.add("[扩展] ${menuItem.title}" to {
+            options.add(getString(R.string.ctx_extension_fmt, menuItem.title) to {
                 val snap = getTabSnapshots().firstOrNull { it.id == tab.id }
                 app.extensionManager.triggerContextMenuClicked(menuItem, tab.currentUrl, extra, snap)
             })
@@ -2476,7 +2502,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             dialog.dismiss()
             val curUrl = if (tab != null && !tab.isHome) tab.currentUrl else BrowserTab.HOME_URL
             openNewTab(curUrl, incognito = true, switchTo = true)
-            Toast.makeText(this, "已打开无痕标签页", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.toast_incognito_opened), Toast.LENGTH_SHORT).show()
         }
         b.chipToggleDarkWeb.setOnClickListener {
             val next = !app.browserRepository.settings.value.forceDarkWeb
@@ -2494,7 +2520,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 tab.reload()
                 Toast.makeText(
                     this,
-                    if (tab.isDesktopUaOverride == true) "已切换为电脑版网页" else "已恢复手机版网页",
+                    if (tab.isDesktopUaOverride == true) getString(R.string.toast_desktop_ua_on) else getString(R.string.toast_desktop_ua_off),
                     Toast.LENGTH_SHORT
                 ).show()
             }
@@ -2571,7 +2597,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 }
             },
             *(if (settings.circleToSearchEnabled) arrayOf(
-                MenuEntry("圈选识图", R.drawable.ic_search) {
+                MenuEntry(getString(R.string.menu_circle_to_search), R.drawable.ic_search) {
                     startCircleToSearch()
                 }
             ) else emptyArray()),
@@ -2776,8 +2802,14 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 probedLength = probe.contentLength
                 probedRange = probe.supportsRange
                 probedMime = probe.mimeType
-                val rangeLabel = if (probedRange) "支持多线程断点续传" else "单流下载"
-                b.tvDlProbeInfo.text = "大小: ${DownloadFormatter.formatBytes(probedLength)} · $rangeLabel"
+                val rangeLabel =
+                    if (probedRange) getString(R.string.dl_range_multithread) else getString(R.string.dl_range_single)
+                b.tvDlProbeInfo.text =
+                    getString(
+                        R.string.dl_size_fmt,
+                        DownloadFormatter.formatBytes(probedLength, this@MainActivity),
+                        rangeLabel
+                    )
             }
         }
 
@@ -2800,7 +2832,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 userAgent = userAgent.ifBlank { null },
                 referer = referer
             )
-            Toast.makeText(this, "已开始下载: $finalName", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, getString(R.string.dl_started_fmt, finalName), Toast.LENGTH_SHORT).show()
             dialog.dismiss()
         }
         dialog.show()
@@ -2939,7 +2971,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         val labels = levels.map { "$it%" }.toTypedArray()
         val cur = levels.indexOf(app.browserRepository.settings.value.textZoomPercent).coerceAtLeast(2)
         MaterialAlertDialogBuilder(this)
-            .setTitle("网页字体缩放")
+            .setTitle(getString(R.string.dialog_font_zoom_title))
             .setSingleChoiceItems(labels, cur) { d, which ->
                 app.browserRepository.updateSettings { it.copy(textZoomPercent = levels[which]) }
                 d.dismiss()
@@ -3021,6 +3053,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             binding.viewAddressProgress.scaleX = (progress / 100f).coerceIn(0.04f, 1f)
             val key = "$tabId:${tab.currentUrl}"
             if (progress >= 80 && app.browserRepository.settings.value.aiAutoPromptEnabled &&
+                app.browserRepository.settings.value.aiGlobalEnabled &&
                 binding.aiSummaryOverlay.visibility != View.VISIBLE &&
                 lastAiPromptCheckedKey != key &&
                 AiSummarizerClient.isWhitelistedNewsArticle(tab.currentUrl)
@@ -3076,6 +3109,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 checkAmoPageForAddon(url)
             }
             if (!tab.isHome && app.browserRepository.settings.value.aiAutoPromptEnabled &&
+                app.browserRepository.settings.value.aiGlobalEnabled &&
                 binding.aiSummaryOverlay.visibility != View.VISIBLE
             ) {
                 evaluateAiAutoPrompt(tab, tabId, url, retryAllowed = true)
@@ -3576,7 +3610,28 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     }
 
     override fun onBlockedAdIncrement() {
-        // 广告拦截计数器已移除
+        blockedAdsCount++
+        runOnUiThread {
+            if (currentTab()?.isHome == true) {
+                binding.tvStartAdCount.text = getString(R.string.blocked_ads_fmt, blockedAdsCount)
+            }
+        }
+        mediaPollHandler.removeCallbacks(adCountPersistRunnable)
+        mediaPollHandler.postDelayed(adCountPersistRunnable, 3000)
+    }
+
+    /** 拦截计数防抖落盘，避免高频请求逐个写文件。 */
+    private val adCountPersistRunnable = Runnable {
+        if (::app.isInitialized) {
+            app.browserRepository.updateSettings { it.copy(blockedAdsTotal = blockedAdsCount) }
+        }
+    }
+
+    override fun onTabLoadError(tabId: Int, url: String, description: String) {
+        if (currentTab()?.id != tabId) return
+        runOnUiThread {
+            Toast.makeText(this, "无法加载页面，请检查网络连接", Toast.LENGTH_SHORT).show()
+        }
     }
 
     override fun onTrimMemory(level: Int) {
@@ -3587,11 +3642,13 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 tabs.filter { it !== currentTab() }.forEach { it.trimThumbnailMemory() }
                 if (::app.isInitialized) app.faviconManager.trimMemory(evictAll = true)
             }
+
             level >= TRIM_MEMORY_MODERATE || level == TRIM_MEMORY_RUNNING_LOW -> {
                 enforceTabMemoryBudget(maxLiveTabs = 2)
                 tabs.filter { it !== currentTab() && it.isHibernated }.forEach { it.trimThumbnailMemory() }
                 if (::app.isInitialized) app.faviconManager.trimMemory(evictAll = false)
             }
+
             level == TRIM_MEMORY_UI_HIDDEN -> {
                 currentTab()?.setBackgrounded(true)
                 if (::app.isInitialized) {
@@ -3699,6 +3756,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         super.onPause()
         if (::app.isInitialized) {
             persistTabSessionNow()
+            mediaPollHandler.removeCallbacks(adCountPersistRunnable)
+            app.browserRepository.updateSettings { it.copy(blockedAdsTotal = blockedAdsCount) }
         }
     }
 
@@ -4031,6 +4090,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     }
 
     override fun onDestroy() {
+        com.neo.browser.browser.GeckoAdProxy.blockedListener = null
         app.extensionManager.tabHost = null
         mediaPollRunning = false
         mediaPollHandler.removeCallbacksAndMessages(null)

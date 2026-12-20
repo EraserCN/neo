@@ -118,15 +118,15 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime {
                 Thread {
                     try {
                         val cacheXpi = File(appContext.cacheDir, "adguard-adblocker.xpi")
-                        if (!cacheXpi.exists()) {
-                            appContext.assets.open("extensions/adguard-adblocker.xpi").use { input ->
-                                cacheXpi.outputStream().use { output -> input.copyTo(output) }
-                            }
+                        if (!cacheXpi.exists() || cacheXpi.length() == 0L) {
+                            extractBundledAdGuardXpi(appContext, cacheXpi)
                         }
-                        if (cacheXpi.exists()) {
+                        if (cacheXpi.exists() && cacheXpi.length() > 0) {
                             installXpiFile(cacheXpi) { ok, name ->
                                 Log.i(TAG, "embedded adguard install ok=$ok name=$name")
                             }
+                        } else {
+                            Log.w(TAG, "embedded adguard xpi unavailable (extraction failed)")
                         }
                     } catch (t: Throwable) {
                         Log.w(TAG, "embedded adguard install failed", t)
@@ -134,6 +134,56 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime {
                 }.start()
             }
         }, { })
+    }
+
+    /**
+     * 提取内置 AdGuard xpi 到缓存目录。
+     * 优先从插件 APK 直接以 ZipFile 解包：GeckoPluginLoader.injectAssetPath 依赖
+     * AssetManager.addAssetPath 反射，在较新 Android（hidden API 收紧）上会静默失败，
+     * 导致 app 的 AssetManager 看不到插件 assets。ZipFile 方式不依赖 AssetManager，全版本可靠。
+     * assets 方式保留为兜底（旧版本设备上 asset 合并成功时仍可用）。
+     */
+    private fun extractBundledAdGuardXpi(appContext: Context, cacheXpi: File): Boolean {
+        try {
+            val ai = appContext.packageManager.getApplicationInfo("com.neo.browser.gecko", 0)
+            java.util.zip.ZipFile(ai.sourceDir).use { zf ->
+                // APK 内 asset 条目带 "assets/" 前缀；AssetManager 访问时才会被去前缀。
+                // 依次尝试：带前缀 / 不带前缀 / 任意以文件名结尾的条目（防路径变动）。
+                var fallback: java.util.zip.ZipEntry? = null
+                val it = zf.entries()
+                while (it.hasMoreElements()) {
+                    val e = it.nextElement()
+                    if (e.name.endsWith("adguard-adblocker.xpi")) {
+                        fallback = e; break
+                    }
+                }
+                val entry = zf.getEntry("assets/extensions/adguard-adblocker.xpi")
+                    ?: zf.getEntry("extensions/adguard-adblocker.xpi")
+                    ?: fallback
+                if (entry != null) {
+                    zf.getInputStream(entry).use { input ->
+                        cacheXpi.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    if (cacheXpi.length() > 0) {
+                        Log.i(TAG, "adguard xpi extracted from plugin apk: ${cacheXpi.length()} bytes")
+                        return true
+                    }
+                } else {
+                    Log.w(TAG, "adguard xpi entry not found in plugin apk")
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "extract adguard xpi from plugin apk failed", t)
+        }
+        return try {
+            appContext.assets.open("extensions/adguard-adblocker.xpi").use { input ->
+                cacheXpi.outputStream().use { output -> input.copyTo(output) }
+            }
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "extract adguard xpi from assets failed", t)
+            false
+        }
     }
 
     override fun createTabSurface(
@@ -289,11 +339,17 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime {
      */
     private fun ensureDebugConfig(ctx: Context): File {
         val f = File(ctx.filesDir, "gecko_debug_config.yml")
+        // 仅在文件不存在时写基础配置作独立兜底；完整配置（含拦截代理）由 app 侧
+        // NeoApp.writeGeckoDebugConfig 每次启动覆盖写入。
         if (!f.exists()) {
+            // 注意：GeckoView DebugConfig 要求扁平 "key: value" 格式，
+            // 嵌套 "value:" 会被序列化成垃圾串导致 pref 不生效。
             f.writeText(
                 "prefs:\n" +
-                        "  xpinstall.signatures.required:\n" +
-                        "    value: false\n"
+                        "  xpinstall.signatures.required: false\n" +
+                        // 扩展在主进程运行（GeckoView 未声明独立扩展进程服务，
+                        // remote=true 会导致扩展进程无法拉起/降级），webRequest 才可靠。
+                        "  extensions.webextensions.remote: false\n"
             )
         }
         return f

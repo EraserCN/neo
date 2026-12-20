@@ -263,7 +263,33 @@
     <string name="toast_dark_whitelist_removed">Removed from dark whitelist</string>
     <string name="menu_add_to_home">Add to home</string>
     <string name="toast_speed_dial_added">Added to home shortcuts</string>
+    <string name="menu_circle_to_search">Circle to Search</string>
+    <string name="dialog_font_zoom_title">Page font zoom</string>
+    <string name="toast_incognito_opened">Incognito tab opened</string>
+    <string name="toast_desktop_ua_on">Switched to desktop site</string>
+    <string name="toast_desktop_ua_off">Switched back to mobile site</string>
     <string name="tabs_header_fmt">Tabs (%1$d)</string>
     <string name="tab_fallback_home">Home</string>
     <string name="tab_fallback_page">Webpage</string>
+
+    <!-- Tab titles & long-press context menu -->
+    <string name="incognito_new_tab_title">Incognito New Tab</string>
+    <string name="incognito_home_title">Incognito Home</string>
+    <string name="ctx_open_new_tab">Open in new tab</string>
+    <string name="ctx_open_bg_tab">Open in background tab</string>
+    <string name="ctx_copy_link">Copy link address</string>
+    <string name="ctx_download_link">Download link content</string>
+    <string name="ctx_save_image">Save image to downloads</string>
+    <string name="ctx_copy_image">Copy image address</string>
+    <string name="ctx_extension_fmt">[Extension] %1$s</string>
+
+    <!-- New download dialog -->
+    <string name="dl_range_multithread">Supports multi-threaded resume</string>
+    <string name="dl_range_single">Single-stream download</string>
+    <string name="dl_size_fmt">Size: %1$s · %2$s</string>
+    <string name="dl_unknown_size">Unknown size</string>
+    <string name="dl_started_fmt">Download started: %1$s</string>
+    <string name="dl_thread_1">1 thread</string>
+    <string name="dl_thread_4">4 threads</string>
+    <string name="dl_thread_8">8 threads</string>
 </resources>

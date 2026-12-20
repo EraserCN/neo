@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 13+ per-app locale：声明 app 支持的界面语言。
+     缺少此声明时 LocaleManager.setApplicationLocales 无法被系统持久化，
+     导致应用内切换语言重启后失效。默认资源（values/）为中文。 -->
+<locale-config xmlns:android="http://schemas.android.com/apk/res/android">
+    <locale android:name="zh-CN" />
+    <locale android:name="en" />
+</locale-config>

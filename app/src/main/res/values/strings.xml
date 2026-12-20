@@ -263,7 +263,33 @@
     <string name="toast_dark_whitelist_removed">已移出深色白名单</string>
     <string name="menu_add_to_home">添加到首页</string>
     <string name="toast_speed_dial_added">已添加到首页快捷访问</string>
+    <string name="menu_circle_to_search">圈选识图</string>
+    <string name="dialog_font_zoom_title">网页字体缩放</string>
+    <string name="toast_incognito_opened">已打开无痕标签页</string>
+    <string name="toast_desktop_ua_on">已切换为电脑版网页</string>
+    <string name="toast_desktop_ua_off">已恢复手机版网页</string>
     <string name="tabs_header_fmt">标签页 (%1$d)</string>
     <string name="tab_fallback_home">主页</string>
     <string name="tab_fallback_page">网页</string>
+
+    <!-- Tab titles & long-press context menu -->
+    <string name="incognito_new_tab_title">无痕新标签页</string>
+    <string name="incognito_home_title">无痕首页</string>
+    <string name="ctx_open_new_tab">新标签页打开</string>
+    <string name="ctx_open_bg_tab">后台标签页打开</string>
+    <string name="ctx_copy_link">复制链接地址</string>
+    <string name="ctx_download_link">下载链接内容</string>
+    <string name="ctx_save_image">保存图片到下载</string>
+    <string name="ctx_copy_image">复制图片地址</string>
+    <string name="ctx_extension_fmt">[扩展] %1$s</string>
+
+    <!-- New download dialog -->
+    <string name="dl_range_multithread">支持多线程断点续传</string>
+    <string name="dl_range_single">单流下载</string>
+    <string name="dl_size_fmt">大小: %1$s · %2$s</string>
+    <string name="dl_unknown_size">未知大小</string>
+    <string name="dl_started_fmt">已开始下载: %1$s</string>
+    <string name="dl_thread_1">1 线程</string>
+    <string name="dl_thread_4">4 线程</string>
+    <string name="dl_thread_8">8 线程</string>
 </resources>

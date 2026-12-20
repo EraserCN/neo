@@ -1,10 +1,12 @@
 package com.neo.browser.download
 
+import android.content.Context
+import com.neo.browser.R
 import java.util.Locale
 
 object DownloadFormatter {
-    fun formatBytes(bytes: Long): String {
-        if (bytes < 0) return "未知大小"
+    fun formatBytes(bytes: Long, context: Context? = null): String {
+        if (bytes < 0) return context?.getString(R.string.dl_unknown_size) ?: "未知大小"
         if (bytes < 1024) return "${bytes} B"
         val kb = bytes / 1024.0
         if (kb < 1024) return String.format(Locale.US, "%.1f KB", kb)

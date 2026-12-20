@@ -68,7 +68,7 @@
             style="@style/Widget.Material3.Chip.Filter"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="1 线程" />
+            android:text="@string/dl_thread_1" />
 
         <com.google.android.material.chip.Chip
             android:id="@+id/chipT4"
@@ -76,14 +76,14 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:checked="true"
-            android:text="4 线程" />
+            android:text="@string/dl_thread_4" />
 
         <com.google.android.material.chip.Chip
             android:id="@+id/chipT8"
             style="@style/Widget.Material3.Chip.Filter"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="8 线程" />
+            android:text="@string/dl_thread_8" />
     </com.google.android.material.chip.ChipGroup>
 
     <LinearLayout

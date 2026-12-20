@@ -16,6 +16,7 @@ import android.webkit.JsPromptResult
 import android.webkit.JsResult
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -106,10 +107,12 @@ class WebViewTabSurface(
                         callbacks.onLongPressLinkOrImage(extra, null)
                         return@setOnLongClickListener true
                     }
+
                     WebView.HitTestResult.IMAGE_TYPE -> {
                         callbacks.onLongPressLinkOrImage(null, extra)
                         return@setOnLongClickListener true
                     }
+
                     WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
                         callbacks.onLongPressLinkOrImage(extra, extra)
                         return@setOnLongClickListener true
@@ -193,7 +196,11 @@ class WebViewTabSurface(
 
             override fun onConsoleMessage(cm: android.webkit.ConsoleMessage): Boolean {
                 if (currentPageUrl.contains(".neo-ext.local")) {
-                    val host = try { Uri.parse(currentPageUrl).host.orEmpty() } catch (_: Exception) { "" }
+                    val host = try {
+                        Uri.parse(currentPageUrl).host.orEmpty()
+                    } catch (_: Exception) {
+                        ""
+                    }
                     val uuid = host.removeSuffix(".neo-ext.local")
                     val ext = extensionManager.getExtensionByUuid(uuid)
                     if (ext != null) {
@@ -272,7 +279,14 @@ class WebViewTabSurface(
                 // 扩展 webRequest 阻塞拦截（AdGuard 等）：有活跃监听器时同步询问扩展
                 if (extensionManager.hasActiveWebRequestListeners()) {
                     val referer = request.requestHeaders?.get("Referer")
-                    if (extensionManager.queryWebRequestBlock(url, request.isForMainFrame, tabId, request.method.uppercase(), referer)) {
+                    if (extensionManager.queryWebRequestBlock(
+                            url,
+                            request.isForMainFrame,
+                            tabId,
+                            request.method.uppercase(),
+                            referer
+                        )
+                    ) {
                         callbacks.onBlockedAdIncrement()
                         return AdBlocker.emptyResponse()
                     }
@@ -284,6 +298,19 @@ class WebViewTabSurface(
                 }
 
                 return super.shouldInterceptRequest(view, request)
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                if (request?.isForMainFrame == true && error != null) {
+                    callbacks.onPageLoadError(
+                        request.url.toString(),
+                        error.description?.toString() ?: "加载失败"
+                    )
+                }
             }
 
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest): Boolean {
@@ -302,7 +329,7 @@ class WebViewTabSurface(
                     val ext = extensionManager.getExtensionByUuid(uuid)
                     if (ext != null) {
                         val path = (uri.encodedPath?.trimStart('/') ?: "") +
-                            (uri.encodedQuery?.let { "?$it" } ?: "")
+                                (uri.encodedQuery?.let { "?$it" } ?: "")
                         view?.loadUrl(ext.resolveVirtualUrl(path))
                         return true
                     }
@@ -528,10 +555,10 @@ class WebViewTabSurface(
                 return false
             }
             return ua.contains("windows nt") ||
-                ua.contains("macintosh") ||
-                ua.contains("x11") ||
-                ua.contains("cros") ||
-                ua.contains("linux")
+                    ua.contains("macintosh") ||
+                    ua.contains("x11") ||
+                    ua.contains("cros") ||
+                    ua.contains("linux")
         }
 
         /** 根据无痕与网络状态解析 WebView cacheMode（离线回退缓存，无痕不读写持久缓存）。 */
@@ -548,7 +575,7 @@ class WebViewTabSurface(
                 val net = cm.activeNetwork ?: return false
                 val caps = cm.getNetworkCapabilities(net) ?: return false
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
             } catch (_: Exception) {
                 true
             }

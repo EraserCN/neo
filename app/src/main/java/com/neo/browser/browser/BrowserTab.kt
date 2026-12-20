@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import android.view.View
+import com.neo.browser.R
 import com.neo.browser.data.BrowserSettings
 import com.neo.browser.data.UserAgentPreset
 import com.neo.browser.engine.EngineHistoryItem
@@ -35,18 +36,23 @@ interface TabCallbacks {
         contentLength: Long,
         referer: String?
     )
+
     fun onXpiUrlIntercepted(url: String)
     fun onShowFileChooser(
         acceptTypes: Array<String>,
         allowMultiple: Boolean,
         onResult: (Array<Uri>?) -> Unit
     )
+
     fun onShowCustomView(view: View, onExit: () -> Unit)
     fun onHideCustomView()
     fun onJsAlert(message: String, onDone: () -> Unit)
     fun onJsConfirm(message: String, onResult: (Boolean) -> Unit)
     fun onJsPrompt(message: String, defaultValue: String, onResult: (String?) -> Unit)
     fun onBlockedAdIncrement()
+
+    /** 主框架页面加载失败通知（默认空实现）。 */
+    fun onTabLoadError(tabId: Int, url: String, description: String) {}
     fun onLongPressLinkOrImage(tabId: Int, url: String?, imageUrl: String?)
     fun onThemeColorChanged(tabId: Int, color: Int)
 
@@ -82,7 +88,8 @@ class BrowserTab(
     val bridgeToken: String = UUID.randomUUID().toString()
     var currentUrl: String = HOME_URL
         private set
-    var title: String = if (isIncognito) "无痕新标签页" else "新标签页"
+    var title: String =
+        if (isIncognito) context.getString(R.string.incognito_new_tab_title) else context.getString(R.string.new_tab_title)
         private set
     var progress: Int = 100
         private set
@@ -233,6 +240,10 @@ class BrowserTab(
             callbacks.onBlockedAdIncrement()
         }
 
+        override fun onPageLoadError(url: String, description: String) {
+            callbacks.onTabLoadError(id, url, description)
+        }
+
         override fun onLongPressLinkOrImage(url: String?, imageUrl: String?) {
             callbacks.onLongPressLinkOrImage(id, url, imageUrl)
         }
@@ -257,8 +268,10 @@ class BrowserTab(
         private set
 
     private fun createSurface(): EngineTabSurface = if (geckoRuntime != null) {
+        android.util.Log.i("NeoDiag", "tab=$id createSurface GECKO")
         geckoRuntime.createTabSurface(context, isIncognito, engineCallbacks)
     } else {
+        android.util.Log.w("NeoDiag", "tab=$id createSurface WEBVIEW (geckoRuntime=null)")
         WebViewTabSurface(
             context = context,
             tabId = id,
@@ -331,7 +344,8 @@ class BrowserTab(
             null
         )
         currentUrl = HOME_URL
-        title = if (isIncognito) "无痕首页" else "主页"
+        title =
+            if (isIncognito) context.getString(R.string.incognito_home_title) else context.getString(R.string.tab_fallback_home)
         progress = 100
         val rawUrl = surface.getUrl()
         canGoBack = surface.canGoBack() && rawUrl != null && rawUrl != "about:blank"
@@ -581,6 +595,10 @@ class BrowserTab(
         if (!isHibernated) return false
         isHibernated = false
         val newSurface = createSurface()
+        android.util.Log.i(
+            "NeoDiag",
+            "tab=$id wakeIfNeeded surface=${newSurface.javaClass.simpleName} engine=${newSurface.engineType}"
+        )
         surface = newSurface
         attachView(newSurface.view)
         applySettings(settings)

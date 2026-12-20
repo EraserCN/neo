@@ -3,6 +3,7 @@ package com.neo.browser.gecko
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.util.Log
 import android.view.View
 import com.neo.browser.engine.EngineHistoryItem
 import com.neo.browser.engine.EngineSettings
@@ -66,6 +67,7 @@ class GeckoTabSurface(
     private var gvMediaArtist: String? = null
     private var gvMediaDurationMs: Long = 0
     private var lastProgressSent: Int = -1
+    private var userStopped = false
 
     companion object {
         /** 进程级：每个站点只从 WebView 迁移一次 Cookie 到 Gecko。 */
@@ -134,7 +136,13 @@ class GeckoTabSurface(
                 if (success && !url.isNullOrBlank() && url != "about:blank") {
                     migrateCookiesFromWebView(url)
                     callbacks.onPageFinished(url)
+                } else if (!success && !userStopped && !url.isNullOrBlank() && url != "about:blank") {
+                    // GeckoView 140 的 ContentDelegate 无 onLoadError，加载失败以 onPageStop(false) 信号。
+                    // userStopped 防用户主动停止误报；url 取 currentUrl，预热/空白页不报。
+                    Log.w("GeckoTab", "page load failed url=$url")
+                    callbacks.onPageLoadError(url, "页面加载失败")
                 }
+                userStopped = false
             }
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
@@ -400,6 +408,7 @@ class GeckoTabSurface(
     }
 
     override fun stopLoading() {
+        userStopped = true
         session.stop()
     }
 
