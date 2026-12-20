@@ -26,8 +26,17 @@ class ChangelogActivity : AppCompatActivity() {
 
     private val releaseHistory = listOf(
         ReleaseNote(
-            version = "v1.0.13",
+            version = "v1.0.14",
             tag = "当前版本",
+            items = listOf(
+                "System WebView 缩放体验优化：移动端 UA（默认手机 / iPhone Safari / Firefox Android）下关闭原生双指/双击缩放，桌面端 UA 保留缩放，并补充单元测试",
+                "离线缓存与内存释放优化：标签页休眠与缩略图缓存迁移至 cacheDir（随系统及设置页「清除缓存」统一回收）、冷启动自动清理旧进程残留缓存、无痕标签页隔离磁盘状态与缩略图；休眠时同步异步落盘并释放内存缩略图；WebView 按在线/离线/无痕动态切换 cacheMode，销毁时完整解绑监听器与 JS 桥接；低内存回调联动裁剪 Favicon 内存缓存并修复 MediaSession 回调中误留的重复代码与 Handler 泄漏",
+                "修复 Bluepill（System WebView）设置页主题色异常：修复 MatrixThemeManager 在非 Matrix 模式下将开关、Chip 与版本号硬编码为红色的问题，统一跟随当前内核红/蓝强调色"
+            )
+        ),
+        ReleaseNote(
+            version = "v1.0.13",
+            tag = "广告拦截与休眠",
             items = listOf(
                 "商业化级多标签页与内存回收：新增后台标签页 LRU 自动休眠（含磁盘状态缓存与按需恢复）、媒体播放保护、Gecko 后台节流、30 分钟空闲自动休眠及系统低内存缩略图换页",
                 "圈选识图（Circle to Search）：支持在二级菜单或长按地址栏触发（带弹性回弹与底部上升流光跑马灯动画，Matrix 模式切换为赛博绿），并在弹窗内嵌网页版 Google Lens 展示结果；设置内新增「圈选搜图」开关",

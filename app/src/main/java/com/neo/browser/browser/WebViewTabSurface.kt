@@ -4,9 +4,12 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Message
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
 import android.webkit.JsPromptResult
@@ -60,8 +63,8 @@ class WebViewTabSurface(
             javaScriptEnabled = true
             domStorageEnabled = !isIncognito
             databaseEnabled = !isIncognito
-            setSupportZoom(true)
-            builtInZoomControls = true
+            setSupportZoom(false)
+            builtInZoomControls = false
             displayZoomControls = false
             useWideViewPort = true
             loadWithOverviewMode = true
@@ -71,6 +74,7 @@ class WebViewTabSurface(
             setSupportMultipleWindows(true)
             javaScriptCanOpenWindowsAutomatically = true
             mediaPlaybackRequiresUserGesture = false
+            cacheMode = resolveCacheMode(isIncognito, isNetworkAvailable(context))
         }
 
         val bridge = WebExtensionBridge(extensionManager, bridgeToken) { js ->
@@ -376,6 +380,7 @@ class WebViewTabSurface(
     override fun loadUrl(url: String) {
         isHomeState = false
         currentPageUrl = url
+        webView.settings.cacheMode = resolveCacheMode(isIncognito, isNetworkAvailable(webView.context))
         webView.loadUrl(url)
     }
 
@@ -428,6 +433,11 @@ class WebViewTabSurface(
         s.blockNetworkImage = settings.blockImages
         s.textZoom = settings.textZoomPercent
         s.userAgentString = settings.userAgent
+        val allowPinchZoom = isDesktopUserAgent(settings.userAgent)
+        s.setSupportZoom(allowPinchZoom)
+        s.builtInZoomControls = allowPinchZoom
+        s.displayZoomControls = false
+        s.cacheMode = resolveCacheMode(settings.isIncognito, isNetworkAvailable(webView.context))
         if (isIncognito) {
             CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false)
         }
@@ -510,6 +520,40 @@ class WebViewTabSurface(
     }
 
     companion object {
+        /** 判断 UA 是否为桌面端；移动端 UA（含默认 null）下关闭 System WebView 原生双指缩放。 */
+        internal fun isDesktopUserAgent(userAgent: String?): Boolean {
+            if (userAgent.isNullOrBlank()) return false
+            val ua = userAgent.lowercase()
+            if (ua.contains("mobile") || ua.contains("android") || ua.contains("iphone") || ua.contains("ipod")) {
+                return false
+            }
+            return ua.contains("windows nt") ||
+                ua.contains("macintosh") ||
+                ua.contains("x11") ||
+                ua.contains("cros") ||
+                ua.contains("linux")
+        }
+
+        /** 根据无痕与网络状态解析 WebView cacheMode（离线回退缓存，无痕不读写持久缓存）。 */
+        internal fun resolveCacheMode(isIncognito: Boolean, isOnline: Boolean): Int = when {
+            isIncognito -> WebSettings.LOAD_NO_CACHE
+            isOnline -> WebSettings.LOAD_DEFAULT
+            else -> WebSettings.LOAD_CACHE_ELSE_NETWORK
+        }
+
+        internal fun isNetworkAvailable(context: Context): Boolean {
+            return try {
+                val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                    ?: return true
+                val net = cm.activeNetwork ?: return false
+                val caps = cm.getNetworkCapabilities(net) ?: return false
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+            } catch (_: Exception) {
+                true
+            }
+        }
+
         /** 查询页面内活动媒体元素状态，返回 JSON 或 null（供系统媒体会话轮询）。 */
         const val MEDIA_STATE_JS =
             "(function(){try{var m=null;var els=document.querySelectorAll('video,audio');" +
@@ -546,6 +590,14 @@ class WebViewTabSurface(
     override fun destroy() {
         try {
             webView.stopLoading()
+            webView.webChromeClient = null
+            webView.webViewClient = WebViewClient()
+            webView.setDownloadListener(null)
+            webView.setOnLongClickListener(null)
+            webView.setFindListener(null)
+            webView.setOnScrollChangeListener(null)
+            webView.removeJavascriptInterface("__NeoExtNative__")
+            (webView.parent as? ViewGroup)?.removeView(webView)
             webView.removeAllViews()
             webView.destroy()
         } catch (_: Exception) {

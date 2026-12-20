@@ -65,6 +65,18 @@ class BrowserTab(
     companion object {
         private val nextTabId = AtomicInteger(1)
         const val HOME_URL = "neo://home"
+        const val TAB_CACHE_DIR_NAME = "tab_state_cache"
+        private val thumbnailIoExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+            Thread(r, "neo-tab-thumb-io").apply { isDaemon = true }
+        }
+
+        /** 冷启动时清理上一个进程遗留的离线标签页状态与缩略图缓存，避免 ID 复用碰撞与无痕泄漏。 */
+        fun clearAllStaleCache(context: Context) {
+            runCatching {
+                java.io.File(context.cacheDir, TAB_CACHE_DIR_NAME).deleteRecursively()
+                java.io.File(context.filesDir, TAB_CACHE_DIR_NAME).deleteRecursively()
+            }
+        }
     }
 
     val bridgeToken: String = UUID.randomUUID().toString()
@@ -459,26 +471,48 @@ class BrowserTab(
         }
     }
 
+    @Volatile
+    private var isDestroyed: Boolean = false
+
+    private fun tabCacheDir(): java.io.File =
+        java.io.File(context.cacheDir, TAB_CACHE_DIR_NAME)
+
+    private fun tabThumbFile(): java.io.File =
+        java.io.File(tabCacheDir(), "thumb_${id}.jpg")
+
     /**
-     * 在内存吃紧时释放内存中的缩略图 Bitmap（若存储可用则先落盘缓存）。
+     * 在内存吃紧或标签页休眠时释放内存中的缩略图 Bitmap（非无痕且存储可用时异步原子落盘）。
      */
     fun trimThumbnailMemory() {
         val bmp = lastThumbnail ?: return
-        if (!isIncognito && context.filesDir.usableSpace > 16L * 1024 * 1024) {
-            runCatching {
-                val thumbFile = java.io.File(java.io.File(context.filesDir, "tab_state_cache"), "thumb_${id}.jpg")
-                thumbFile.parentFile?.mkdirs()
-                thumbFile.outputStream().use { out ->
-                    bmp.compress(Bitmap.CompressFormat.JPEG, 75, out)
+        lastThumbnail = null
+        if (!isIncognito && !isDestroyed && context.cacheDir.usableSpace > 16L * 1024 * 1024) {
+            val target = tabThumbFile()
+            val tmp = java.io.File(target.parentFile, "${target.name}.tmp")
+            thumbnailIoExecutor.execute {
+                if (isDestroyed) return@execute
+                runCatching {
+                    target.parentFile?.mkdirs()
+                    tmp.outputStream().use { out ->
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 75, out)
+                    }
+                    if (!isDestroyed) {
+                        if (target.exists()) target.delete()
+                        tmp.renameTo(target)
+                    } else {
+                        tmp.delete()
+                    }
+                }.onFailure {
+                    runCatching { tmp.delete() }
                 }
             }
         }
-        lastThumbnail = null
     }
 
     fun getOrRestoreThumbnail(): Bitmap? {
         lastThumbnail?.let { return it }
-        val thumbFile = java.io.File(java.io.File(context.filesDir, "tab_state_cache"), "thumb_${id}.jpg")
+        if (isIncognito) return null
+        val thumbFile = tabThumbFile()
         if (thumbFile.exists()) {
             val decoded = runCatching {
                 android.graphics.BitmapFactory.decodeFile(thumbFile.absolutePath)
@@ -492,19 +526,21 @@ class BrowserTab(
     }
 
     private fun tabCacheFile(): java.io.File =
-        java.io.File(java.io.File(context.filesDir, "tab_state_cache"), "tab_${id}.bin")
+        java.io.File(tabCacheDir(), "tab_${id}.bin")
 
     /**
      * 商业浏览器后台标签页休眠（Tab Discard）：
      * 释放底层渲染器（WebView / GeckoSession）以回收 50-150MB+ 内存，
-     * 在存储空间可用（>32MB）时将页面状态持久化到磁盘，切回时优先从磁盘恢复。
+     * 在存储空间可用（>32MB）时将页面状态持久化到 cacheDir，并同步释放内存缩略图。
      */
     fun hibernate(): Boolean {
         if (isHibernated || isHome || currentUrl.isBlank()) return false
         pendingRestoreUrl = currentUrl
-        if (!isIncognito && context.filesDir.usableSpace > 32L * 1024 * 1024) {
+        val cacheFile = tabCacheFile()
+        if (!isIncognito && context.cacheDir.usableSpace > 32L * 1024 * 1024) {
             val wv = surfaceView as? android.webkit.WebView
             if (wv != null) {
+                val tmp = java.io.File(cacheFile.parentFile, "${cacheFile.name}.tmp")
                 runCatching {
                     val bundle = android.os.Bundle()
                     if (wv.saveState(bundle) != null) {
@@ -512,18 +548,27 @@ class BrowserTab(
                         try {
                             bundle.writeToParcel(parcel, 0)
                             val bytes = parcel.marshall()
-                            val file = tabCacheFile()
-                            file.parentFile?.mkdirs()
-                            file.writeBytes(bytes)
+                            cacheFile.parentFile?.mkdirs()
+                            tmp.writeBytes(bytes)
+                            if (cacheFile.exists()) cacheFile.delete()
+                            tmp.renameTo(cacheFile)
                         } finally {
                             parcel.recycle()
                         }
+                    } else {
+                        cacheFile.delete()
                     }
+                }.onFailure {
+                    runCatching { tmp.delete() }
+                    runCatching { cacheFile.delete() }
                 }
             }
+        } else {
+            runCatching { cacheFile.delete() }
         }
         isHibernated = true
         isSurfaceReadyForDisplay = false
+        trimThumbnailMemory()
         (surfaceView.parent as? android.view.ViewGroup)?.removeView(surfaceView)
         runCatching { surface.destroy() }
         return true
@@ -545,22 +590,26 @@ class BrowserTab(
         var restoredFromDisk = false
         val cacheFile = tabCacheFile()
         if (cacheFile.exists()) {
-            val wv = newSurface.view as? android.webkit.WebView
-            if (wv != null) {
-                runCatching {
-                    val bytes = cacheFile.readBytes()
-                    val parcel = android.os.Parcel.obtain()
-                    try {
-                        parcel.unmarshall(bytes, 0, bytes.size)
-                        parcel.setDataPosition(0)
-                        val bundle = android.os.Bundle.CREATOR.createFromParcel(parcel)
-                        if (wv.restoreState(bundle) != null) {
-                            restoredFromDisk = true
-                            isHome = false
-                            isSurfaceReadyForDisplay = true
+            if (!isIncognito) {
+                val wv = newSurface.view as? android.webkit.WebView
+                if (wv != null) {
+                    runCatching {
+                        val bytes = cacheFile.readBytes()
+                        if (bytes.isNotEmpty()) {
+                            val parcel = android.os.Parcel.obtain()
+                            try {
+                                parcel.unmarshall(bytes, 0, bytes.size)
+                                parcel.setDataPosition(0)
+                                val bundle = android.os.Bundle.CREATOR.createFromParcel(parcel)
+                                if (wv.restoreState(bundle) != null) {
+                                    restoredFromDisk = true
+                                    isHome = false
+                                    isSurfaceReadyForDisplay = true
+                                }
+                            } finally {
+                                parcel.recycle()
+                            }
                         }
-                    } finally {
-                        parcel.recycle()
                     }
                 }
             }
@@ -574,10 +623,15 @@ class BrowserTab(
     }
 
     fun destroy() {
-        runCatching { tabCacheFile().delete() }
-        runCatching {
-            java.io.File(java.io.File(context.filesDir, "tab_state_cache"), "thumb_${id}.jpg").delete()
-        }
+        isDestroyed = true
+        lastThumbnail = null
+        favicon = null
+        val cacheFile = tabCacheFile()
+        val thumbFile = tabThumbFile()
+        runCatching { cacheFile.delete() }
+        runCatching { java.io.File(cacheFile.parentFile, "${cacheFile.name}.tmp").delete() }
+        runCatching { thumbFile.delete() }
+        runCatching { java.io.File(thumbFile.parentFile, "${thumbFile.name}.tmp").delete() }
         runCatching { surface.destroy() }
     }
 }

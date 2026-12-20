@@ -119,7 +119,7 @@ object MatrixThemeManager {
             )
             chip.chipStrokeWidth = 1f * ctx.resources.displayMetrics.density
         } else {
-            val primary = ContextCompat.getColor(ctx, R.color.neo_primary)
+            val primary = ThemeAccentHelper.resolveAccentColor(ctx)
             val card = ContextCompat.getColor(ctx, R.color.neo_surface_card)
             val onSurface = ContextCompat.getColor(ctx, R.color.neo_on_surface)
             val stroke = ContextCompat.getColor(ctx, R.color.neo_thumb_stroke)
@@ -141,7 +141,7 @@ object MatrixThemeManager {
             sw.trackDecorationTintList = ColorStateList(checkedStates, intArrayOf(ACCENT_CYAN, BORDER_CYAN))
         } else {
             val ctx = sw.context
-            val primary = ContextCompat.getColor(ctx, R.color.neo_primary)
+            val primary = ThemeAccentHelper.resolveAccentColor(ctx)
             val trackOff = ContextCompat.getColor(ctx, R.color.neo_surface_variant)
             val muted = ContextCompat.getColor(ctx, R.color.neo_on_surface_muted)
             val stroke = ContextCompat.getColor(ctx, R.color.neo_thumb_stroke)
@@ -253,7 +253,7 @@ object MatrixThemeManager {
             view.id == R.id.tvAboutVersion -> {
                 if (view is TextView) {
                     view.setTextColor(
-                        if (enabled) ACCENT_CYAN else ContextCompat.getColor(ctx, R.color.neo_primary)
+                        if (enabled) ACCENT_CYAN else ThemeAccentHelper.resolveAccentColor(ctx)
                     )
                 }
             }

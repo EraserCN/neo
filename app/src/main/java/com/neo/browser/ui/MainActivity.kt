@@ -3458,92 +3458,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 mediaTabProvider()?.surface?.playMedia()
             }
 
-    private fun wakeTabIfNeeded(tab: BrowserTab) {
-        if (!tab.isHibernated) return
-        val settings = app.browserRepository.settings.value
-        tab.wakeIfNeeded(
-            attachView = { v ->
-                binding.webViewContainer.addView(
-                    v,
-                    FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                        FrameLayout.LayoutParams.MATCH_PARENT
-                    )
-                )
-            },
-            settings = settings
-        )
-    }
-
-    /**
-     * 按 LRU 顺序休眠超出预算或超龄（>30分钟未激活）的后台标签页，
-     * 跳过正在播放音视频的标签页，保证多标签页流畅度与内存可控。
-     */
-    private fun enforceTabMemoryBudget(maxLiveTabs: Int) {
-        val active = currentTab()
-        val now = System.currentTimeMillis()
-        val idleThresholdMs = 30L * 60 * 1000L
-        val candidates = tabs.filter {
-            it !== active && !it.isHome && !it.isHibernated && !it.hasActiveMedia
-        }.sortedBy { it.lastActiveAtMs }
-
-        val liveCount = tabs.count { !it.isHome && !it.isHibernated }
-        var toDiscard = (liveCount - maxLiveTabs).coerceAtLeast(0)
-        for (tab in candidates) {
-            val isStale = (now - tab.lastActiveAtMs) > idleThresholdMs
-            if (toDiscard <= 0 && !isStale) continue
-            if (tab.hibernate()) {
-                if (toDiscard > 0) toDiscard--
-            }
-        }
-    }
-
-    private fun startCircleToSearch() {
-        val tab = currentTab()
-        if (tab == null || tab.isHome) {
-            Toast.makeText(this@MainActivity, "请先打开一个网页", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val isMatrix = app.browserRepository.settings.value.matrixThemeEnabled
-        val syncBmp = tab.surface.captureThumbnail(1080)
-        if (syncBmp != null) {
-            CircleToSearchDialog(this@MainActivity, syncBmp, isMatrix) { cropped ->
-                LensResultDialog(this@MainActivity, cropped, lifecycleScope, isMatrix).show()
-            }.show()
-            return
-        }
-        // GeckoView 异步截屏
-        try {
-            val view = tab.surfaceView
-            val captureMethod = view.javaClass.getMethod("capturePixels")
-            val geckoResult = captureMethod.invoke(view) ?: return
-            val consumerClass = Class.forName("org.mozilla.geckoview.GeckoResult\$Consumer")
-            val acceptMethod = geckoResult.javaClass.getMethod("accept", consumerClass)
-            val consumer = java.lang.reflect.Proxy.newProxyInstance(
-                view.javaClass.classLoader,
-                arrayOf(consumerClass)
-            ) { _, method, args ->
-                if (method.name == "accept") {
-                    val raw = args?.firstOrNull() as? android.graphics.Bitmap
-                    runOnUiThread {
-                        if (raw != null && raw.width > 0 && raw.height > 0) {
-                            CircleToSearchDialog(this@MainActivity, raw, isMatrix) { cropped ->
-                                LensResultDialog(this@MainActivity, cropped, lifecycleScope, isMatrix).show()
-                            }.show()
-                        } else {
-                            Toast.makeText(this@MainActivity, "当前页面暂不支持截屏识图", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                }
-                null
-            }
-            acceptMethod.invoke(geckoResult, consumer)
-        } catch (_: Throwable) {
-            Toast.makeText(this@MainActivity, "当前页面暂不支持截屏识图", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    override fun onPause() {
+            override fun onPause() {
                 mediaTabProvider()?.surface?.pauseMedia()
             }
 
@@ -3670,13 +3585,19 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             level >= TRIM_MEMORY_COMPLETE || level == TRIM_MEMORY_RUNNING_CRITICAL -> {
                 enforceTabMemoryBudget(maxLiveTabs = 1)
                 tabs.filter { it !== currentTab() }.forEach { it.trimThumbnailMemory() }
+                if (::app.isInitialized) app.faviconManager.trimMemory(evictAll = true)
             }
             level >= TRIM_MEMORY_MODERATE || level == TRIM_MEMORY_RUNNING_LOW -> {
                 enforceTabMemoryBudget(maxLiveTabs = 2)
+                tabs.filter { it !== currentTab() && it.isHibernated }.forEach { it.trimThumbnailMemory() }
+                if (::app.isInitialized) app.faviconManager.trimMemory(evictAll = false)
             }
             level == TRIM_MEMORY_UI_HIDDEN -> {
                 currentTab()?.setBackgrounded(true)
-                if (::app.isInitialized) persistTabSessionNow()
+                if (::app.isInitialized) {
+                    persistTabSessionNow()
+                    app.faviconManager.trimMemory(evictAll = false)
+                }
                 tabs.filter { it.isHibernated }.forEach { it.trimThumbnailMemory() }
             }
         }
@@ -3686,6 +3607,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         super.onLowMemory()
         enforceTabMemoryBudget(maxLiveTabs = 1)
         tabs.filter { it !== currentTab() }.forEach { it.trimThumbnailMemory() }
+        if (::app.isInitialized) app.faviconManager.trimMemory(evictAll = true)
     }
 
     private fun wakeTabIfNeeded(tab: BrowserTab) {
@@ -4111,10 +4033,14 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     override fun onDestroy() {
         app.extensionManager.tabHost = null
         mediaPollRunning = false
-        mediaPollHandler.removeCallbacks(mediaPollRunnable)
+        mediaPollHandler.removeCallbacksAndMessages(null)
         releaseSystemMediaSession()
+        if (::binding.isInitialized) {
+            binding.webViewContainer.removeAllViews()
+        }
         tabs.forEach { it.destroy() }
         tabs.clear()
+        closedTabUrls.clear()
         super.onDestroy()
     }
 }

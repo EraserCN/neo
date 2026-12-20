@@ -26,6 +26,14 @@ class FaviconManager(context: Context) {
         .followRedirects(true)
         .build()
 
+    fun trimMemory(evictAll: Boolean) {
+        if (evictAll) {
+            memoryCache.evictAll()
+        } else {
+            memoryCache.trimToSize(16)
+        }
+    }
+
     fun getCachedFavicon(url: String): Bitmap? {
         val host = extractHost(url) ?: return null
         memoryCache.get(host)?.let { return it }

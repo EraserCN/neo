@@ -65,6 +65,7 @@ class NeoApp : Application() {
         downloadEngine = DownloadEngine(this, downloadRepository, browserRepository)
         extensionManager = ExtensionManager(this)
         faviconManager = FaviconManager(this)
+        com.neo.browser.browser.BrowserTab.clearAllStaleCache(this)
 
         if (!browserRepository.settings.value.matrixThemeEnabled) {
             AboutActivity.setMatrixThemeUnlocked(this, false)
