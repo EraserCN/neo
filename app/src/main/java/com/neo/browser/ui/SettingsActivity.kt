@@ -463,6 +463,8 @@ class SettingsActivity : AppCompatActivity() {
                         res.plan.versionName
                     )
 
+                    is OtaUpdateManager.CheckResult.DebugBuild -> "Debug 版本不支持 OTA"
+
                     else -> getString(R.string.up_to_date)
                 }
             }

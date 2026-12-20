@@ -90,6 +90,9 @@ object OtaUpdateManager {
         data class Available(val plan: UpdatePlan) : CheckResult()
         data class UpToDate(val currentVersionName: String) : CheckResult()
         data class Error(val message: String) : CheckResult()
+
+        /** Debug 构建不参与 OTA（签名与 release 不同，无法原地升级） */
+        data object DebugBuild : CheckResult()
     }
 
     fun getLocalVersionCode(context: Context): Long {
@@ -197,6 +200,15 @@ object OtaUpdateManager {
                     ).show()
                 }
 
+                is CheckResult.DebugBuild -> {
+                    onStatus?.invoke(false, "Debug 版本不支持 OTA")
+                    Toast.makeText(
+                        activity,
+                        "Debug 版本不支持 OTA",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+
                 is CheckResult.Error -> {
                     onStatus?.invoke(false, "已是最新版本")
                     Toast.makeText(
@@ -210,6 +222,8 @@ object OtaUpdateManager {
     }
 
     suspend fun checkForUpdate(context: Context): CheckResult {
+        // Debug 构建直接返回，不发起网络请求（debug 与 release 签名不同，OTA 原地升级必然失败）
+        if (BuildConfig.DEBUG) return CheckResult.DebugBuild
         val localCode = getLocalVersionCode(context)
         val localName = getLocalVersionName(context)
         val baseApk = try {
