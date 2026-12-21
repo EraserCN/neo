@@ -36,6 +36,8 @@ class CreatePasskeyActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ThemeAccentHelper.applyEngineAccentTheme(this)
+        window.setBackgroundDrawableResource(android.R.color.transparent)
+        window.setDimAmount(0f)
         binding = ActivityCreatePasskeyBinding.inflate(layoutInflater)
         setContentView(binding.root)
 

@@ -12,6 +12,7 @@ import com.neo.browser.engine.EngineTabSurface
 import com.neo.browser.engine.EngineType
 import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
+import org.mozilla.geckoview.Autofill
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoRuntime
@@ -43,12 +44,85 @@ class GeckoTabSurface(
         get() = geckoView
 
     init {
+        geckoView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
         // 内容拦截计数：Gecko 内核被拦截的请求上报给 UI 层统计
         session.setContentBlockingDelegate(object : ContentBlocking.Delegate {
             override fun onContentBlocked(session: GeckoSession, event: ContentBlocking.BlockEvent) {
                 callbacks.onBlockedAdIncrement()
             }
         })
+        // 对接 Android 系统 AutofillManager，支持 Google / Bitwarden / 1Password 等自动填充
+        session.autofillDelegate = object : Autofill.Delegate {
+            private fun computeBounds(node: Autofill.Node): android.graphics.Rect {
+                val rect = android.graphics.Rect()
+                val loc = IntArray(2)
+                geckoView.getLocationOnScreen(loc)
+                val sr = node.screenRect
+                rect.set(
+                    sr.left - loc[0],
+                    sr.top - loc[1],
+                    sr.right - loc[0],
+                    sr.bottom - loc[1]
+                )
+                return rect
+            }
+
+            override fun onNodeFocus(
+                session: GeckoSession,
+                focused: Autofill.Node,
+                data: Autofill.NodeData
+            ) {
+                val afm = geckoView.context.getSystemService(
+                    android.view.autofill.AutofillManager::class.java
+                ) ?: return
+                afm.notifyViewEntered(geckoView, data.id, computeBounds(focused))
+            }
+
+            override fun onNodeBlur(
+                session: GeckoSession,
+                prev: Autofill.Node,
+                data: Autofill.NodeData
+            ) {
+                val afm = geckoView.context.getSystemService(
+                    android.view.autofill.AutofillManager::class.java
+                ) ?: return
+                afm.notifyViewExited(geckoView, data.id)
+            }
+
+            override fun onNodeUpdate(
+                session: GeckoSession,
+                node: Autofill.Node,
+                data: Autofill.NodeData
+            ) {
+                val afm = geckoView.context.getSystemService(
+                    android.view.autofill.AutofillManager::class.java
+                ) ?: return
+                val v = data.value
+                if (v != null) {
+                    afm.notifyValueChanged(
+                        geckoView,
+                        data.id,
+                        android.view.autofill.AutofillValue.forText(v)
+                    )
+                }
+            }
+
+            override fun onSessionCommit(
+                session: GeckoSession,
+                node: Autofill.Node,
+                data: Autofill.NodeData
+            ) {
+                geckoView.context.getSystemService(
+                    android.view.autofill.AutofillManager::class.java
+                )?.commit()
+            }
+
+            override fun onSessionCancel(session: GeckoSession) {
+                geckoView.context.getSystemService(
+                    android.view.autofill.AutofillManager::class.java
+                )?.cancel()
+            }
+        }
     }
 
     private var currentUrl: String? = null

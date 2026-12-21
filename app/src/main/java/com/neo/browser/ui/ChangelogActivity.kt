@@ -26,8 +26,19 @@ class ChangelogActivity : AppCompatActivity() {
 
     private val releaseHistory = listOf(
         ReleaseNote(
-            version = "v1.0.16",
+            version = "v1.0.17",
             tag = "当前版本",
+            items = listOf(
+                "修复底栏按钮大小设置重启后被窗口 inset 覆盖重置为 100% 的问题",
+                "双内核新增系统 Autofill 自动填充支持：System WebView 显式开启 IMPORTANT_FOR_AUTOFILL_YES，GeckoView 对接 Autofill.Delegate（兼容 Google / Bitwarden / 1Password 等）",
+                "Gecko 内核插件不再强制与主应用同步版本号，改为启动时静默检查 OTA 更新，未检测到更新时不再打扰用户",
+                "下载管理列表排版紧凑化：隐藏已完成条目详情与底部按钮栏，仅保留类型图标、文件名与右侧 ⋮ 菜单，点击整行直接打开",
+                "修复 v1.0.16 测试报告问题：无可导出 Passkey 时提示并中止分享、补齐英文界面漏翻、导出分享 Intent 补充 ClipData 预览授权、单流下载自动切回 1 线程、选择 Passkey 弹窗双行信息展示、编辑弹窗提示 rpId 不可修改、历史占位标题自动回填、深色模式刷新预设暗底减少白闪、生物识别过渡窗口透明防黑帧"
+            )
+        ),
+        ReleaseNote(
+            version = "v1.0.16",
+            tag = "可导出 Passkey 与全屏修复",
             items = listOf(
                 "原生 Passkey 桥升级为可导出加密存储：新建通行密钥使用 P-256（PKCS#8）软件密钥对并经 AndroidKeyStore AES-256-GCM 主密钥加密落盘，支持带密码加密导出/导入备份，向下兼容旧版不可导出硬件密钥",
                 "修复原生 Passkey 的 WebAuthn flags 位掩码错误（UP/UV/AT/BE/BS 现严格遵循规范）、rpId 缺省回退 location.hostname、BufferSource 兼容 DataView 与带偏移视图，以及 signCount 预递增",

@@ -296,34 +296,30 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         checkGeckoPluginUpdate()
     }
 
+    private var geckoPluginUpdateCheckedThisSession = false
+
     /**
-     * Gecko 插件落后于应用版本时提示更新（每个应用版本只提示一次）。
-     * 旧插件缺少媒体同步等新内核特性；确认后走 OTA 增量更新（manifest 可用时），
-     * 否则回退设置页手动下载流程。
+     * 启动时静默检查 Gecko 内核插件是否有可用 OTA 更新；
+     * 不与主应用版本号强制同步，未检测到更新时绝不打扰用户。
      */
     private fun checkGeckoPluginUpdate() {
-        if (GeckoPluginLoader.wasPluginUpdatePrompted(this)) return
-        if (!GeckoPluginLoader.isPluginOutdated(this)) return
-        GeckoPluginLoader.markPluginUpdatePrompted(this)
-        val installedVer = GeckoPluginLoader.getPluginVersion(this) ?: "旧版本"
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Gecko 内核插件可更新")
-            .setMessage("检测到 Gecko 内核插件（$installedVer）落后于当前应用版本，部分新功能（如媒体播放器同步）需要更新插件后才能生效。是否现在下载更新？")
-            .setPositiveButton("更新") { _, _ ->
-                lifecycleScope.launch {
-                    val plan = OtaUpdateManager.fetchPluginUpdatePlan(this@MainActivity)
-                    if (plan != null) {
-                        OtaUpdateManager.startPluginUpdate(this@MainActivity, plan)
-                    } else {
-                        // manifest 不可用或无 plugin 块时回退设置页手动下载流程
-                        val i = Intent(this@MainActivity, SettingsActivity::class.java)
-                        i.putExtra("auto_update_plugin", true)
-                        startActivity(i)
-                    }
+        if (geckoPluginUpdateCheckedThisSession) return
+        if (com.neo.browser.BuildConfig.DEBUG) return
+        geckoPluginUpdateCheckedThisSession = true
+        lifecycleScope.launch {
+            val plan = runCatching {
+                OtaUpdateManager.fetchPluginUpdatePlan(this@MainActivity)
+            }.getOrNull() ?: return@launch
+            if (isFinishing || isDestroyed) return@launch
+            MaterialAlertDialogBuilder(this@MainActivity)
+                .setTitle("Gecko 内核插件可更新")
+                .setMessage("检测到新版本 Gecko 内核插件（${plan.versionName}），是否现在下载更新？")
+                .setPositiveButton("更新") { _, _ ->
+                    OtaUpdateManager.startPluginUpdate(this@MainActivity, plan)
                 }
-            }
-            .setNegativeButton("稍后", null)
-            .show()
+                .setNegativeButton("稍后", null)
+                .show()
+        }
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
@@ -426,7 +422,10 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     private fun applyDockTopInset(statusBarTop: Int) {
         val d = resources.displayMetrics.density
         val lp = binding.bottomBarDock.layoutParams as FrameLayout.LayoutParams
-        val baseH = (56 * d).toInt()
+        val scale = if (::app.isInitialized) {
+            app.browserRepository.settings.value.dockButtonScalePercent.coerceIn(70, 150) / 100f
+        } else 1f
+        val baseH = (56 * d * scale).toInt().coerceAtLeast(1)
         val targetH = if (isTopBarMode) statusBarTop + baseH else baseH
         if (lp.height != targetH) {
             lp.height = targetH
@@ -1680,6 +1679,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         scaleWidthHeight(binding.tvTabCount, 32, 32)
         scaleWidthHeight(binding.btnMenu, 30, 34)
         scaleWidthHeight(binding.ivMenuIcon, 18, 18)
+        applyDockTopInset(lastStatusBarTop)
     }
 
     private fun applyTopBarMode(settings: BrowserSettings) {
@@ -2845,6 +2845,9 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 probedMime = probe.mimeType
                 val rangeLabel =
                     if (probedRange) getString(R.string.dl_range_multithread) else getString(R.string.dl_range_single)
+                if (!probedRange) {
+                    b.chipT1.isChecked = true
+                }
                 b.tvDlProbeInfo.text =
                     getString(
                         R.string.dl_size_fmt,
@@ -3070,6 +3073,10 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     // --- TabCallbacks ---
 
     override fun onTabTitleChanged(tabId: Int, title: String) {
+        val tab = tabs.firstOrNull { it.id == tabId }
+        if (tab != null && !tab.isIncognito && !tab.isHome && title.isNotBlank()) {
+            app.browserRepository.updateHistoryTitle(tab.currentUrl, title)
+        }
         if (currentTab()?.id == tabId) syncUiToActiveTab()
     }
 
@@ -3123,6 +3130,13 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             lastAiPromptCheckedKey = null
             hideFloatingAiPrompt()
             setVideoBarVisible(false)
+            val s = app.browserRepository.settings.value
+            val isSysDark = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
+            val expectDark = s.matrixThemeEnabled || s.forceDarkWeb || (s.adaptiveDarkModeEnabled && isSysDark)
+            binding.webViewContainer.setBackgroundColor(
+                if (expectDark) Color.parseColor("#121212") else Color.TRANSPARENT
+            )
             syncUiToActiveTab()
         }
     }

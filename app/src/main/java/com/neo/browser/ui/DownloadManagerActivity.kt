@@ -306,11 +306,15 @@ class DownloadManagerActivity : AppCompatActivity() {
                 DownloadFormatter.formatBytes(t.downloadedBytes)
             }
 
+            val dp = resources.displayMetrics.density
+            b.root.setPadding((14 * dp).toInt(), (8 * dp).toInt(), (8 * dp).toInt(), (8 * dp).toInt())
+
+            b.tvDlStatusMeta.visibility = if (t.status == DownloadStatus.COMPLETED) View.GONE else View.VISIBLE
             b.tvDlStatusMeta.text = when (t.status) {
                 DownloadStatus.RUNNING -> "$sizeText · ${DownloadFormatter.formatSpeed(t.speedBytesPerSec)} · ${DownloadFormatter.formatEta(t.etaSeconds)} (${t.threadCount}线程)"
                 DownloadStatus.QUEUED -> "等待中..."
                 DownloadStatus.PAUSED -> "已暂停 · $sizeText${t.errorMessage?.let { " · $it" } ?: ""}"
-                DownloadStatus.COMPLETED -> "已完成 · ${DownloadFormatter.formatBytes(t.totalBytes)} · ${t.localPath ?: "Download/NeoBrowser"}"
+                DownloadStatus.COMPLETED -> ""
                 DownloadStatus.FAILED -> "失败: ${t.errorMessage ?: "未知错误"}"
             }
 
@@ -338,24 +342,37 @@ class DownloadManagerActivity : AppCompatActivity() {
                 }
             }
 
-            b.layoutDlActionChips.visibility = if (t.status == DownloadStatus.COMPLETED) View.VISIBLE else View.GONE
-            b.btnDlInstallXpi.visibility = if (t.status == DownloadStatus.COMPLETED && t.category == DownloadCategory.EXTENSION) {
-                View.VISIBLE
-            } else View.GONE
-
-            b.btnDlOpenFile.setOnClickListener { openDownloadedFile(t) }
-            b.btnDlInstallXpi.setOnClickListener { installXpiFromTask(t) }
+            // 紧凑模式：隐藏底部按钮条，点击整行直接打开文件，更多操作收进右侧三个点
+            b.layoutDlActionChips.visibility = View.GONE
+            b.root.setOnClickListener {
+                when (t.status) {
+                    DownloadStatus.COMPLETED -> {
+                        if (t.category == DownloadCategory.EXTENSION) {
+                            installXpiFromTask(t)
+                        } else {
+                            openDownloadedFile(t)
+                        }
+                    }
+                    DownloadStatus.RUNNING, DownloadStatus.QUEUED ->
+                        (application as NeoApp).downloadEngine.pauseTask(t.id)
+                    DownloadStatus.PAUSED, DownloadStatus.FAILED ->
+                        (application as NeoApp).downloadEngine.startTask(t.id)
+                }
+            }
 
             b.btnDlMore.setOnClickListener { anchor ->
                 val pop = PopupMenu(this@DownloadManagerActivity, anchor)
                 if (t.status == DownloadStatus.COMPLETED) {
                     pop.menu.add(0, 1, 0, "打开文件")
-                    pop.menu.add(0, 2, 1, "分享文件")
+                    if (t.category == DownloadCategory.EXTENSION) {
+                        pop.menu.add(0, 7, 1, "安装扩展")
+                    }
+                    pop.menu.add(0, 2, 2, "分享文件")
                 }
-                pop.menu.add(0, 3, 2, "复制下载链接")
-                pop.menu.add(0, 4, 3, "任务详情")
-                pop.menu.add(0, 5, 4, "仅删除记录")
-                pop.menu.add(0, 6, 5, "删除记录与本地文件")
+                pop.menu.add(0, 3, 3, "复制下载链接")
+                pop.menu.add(0, 4, 4, "任务详情")
+                pop.menu.add(0, 5, 5, "仅删除记录")
+                pop.menu.add(0, 6, 6, "删除记录与本地文件")
                 pop.setOnMenuItemClickListener { item ->
                     val engine = (application as NeoApp).downloadEngine
                     when (item.itemId) {
@@ -369,6 +386,7 @@ class DownloadManagerActivity : AppCompatActivity() {
                         4 -> showDetailsDialog(t)
                         5 -> engine.deleteTask(t.id, deleteLocalFile = false)
                         6 -> engine.deleteTask(t.id, deleteLocalFile = true)
+                        7 -> installXpiFromTask(t)
                     }
                     true
                 }

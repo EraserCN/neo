@@ -33,6 +33,8 @@ class GetPasskeyActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ThemeAccentHelper.applyEngineAccentTheme(this)
+        window.setBackgroundDrawableResource(android.R.color.transparent)
+        window.setDimAmount(0f)
         binding = ActivityGetPasskeyBinding.inflate(layoutInflater)
         setContentView(binding.root)
         binding.tvTitle.text = getString(R.string.passkey_get_title)
@@ -61,17 +63,31 @@ class GetPasskeyActivity : AppCompatActivity() {
             finishWith(tabId, reqId, false, "{\"error\":\"no_passkey\"}")
             return
         }
+        val dateFmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault())
         for (rec in records) {
-            val tv = TextView(this).apply {
-                text = rec.displayName()
-                textSize = 16f
-                setPadding(dp(16), dp(14), dp(16), dp(14))
+            val container = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(12), dp(16), dp(12))
                 isClickable = true
-                gravity = Gravity.CENTER_VERTICAL
+                isFocusable = true
                 background = getDrawable(R.drawable.bg_card)
             }
-            tv.setOnClickListener {
-                tv.isEnabled = false
+            val tvName = TextView(this).apply {
+                text = rec.displayName()
+                textSize = 16f
+                setTextColor(getColor(R.color.neo_on_surface))
+                setTypeface(null, android.graphics.Typeface.BOLD)
+            }
+            val legacyTag = if (!rec.isExportable()) " · ${getString(R.string.passkey_legacy_badge)}" else ""
+            val tvMeta = TextView(this).apply {
+                text = "${rec.rpId} · ${dateFmt.format(java.util.Date(rec.createdAt))}$legacyTag"
+                textSize = 12f
+                setTextColor(getColor(R.color.neo_on_surface_muted))
+            }
+            container.addView(tvName)
+            container.addView(tvMeta)
+            container.setOnClickListener {
+                container.isEnabled = false
                 val doSign = {
                     lifecycleScope.launch(Dispatchers.IO) {
                         val (ok, json) = try {
@@ -86,14 +102,14 @@ class GetPasskeyActivity : AppCompatActivity() {
                 }
                 if (rec.userVerified) {
                     PasskeyAuth.authenticate(this) { ok ->
-                        if (ok) doSign() else tv.isEnabled = true
+                        if (ok) doSign() else container.isEnabled = true
                     }
                 } else {
                     doSign()
                 }
             }
             binding.layoutPasskeyList.addView(
-                tv,
+                container,
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT

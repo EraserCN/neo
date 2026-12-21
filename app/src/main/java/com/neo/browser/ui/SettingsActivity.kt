@@ -118,10 +118,10 @@ class SettingsActivity : AppCompatActivity() {
                     if (s.passkeySupportEnabled && s.passkeyMode == "hook") View.VISIBLE else View.GONE
                 passkeyModeRow?.visibility = if (s.passkeySupportEnabled) View.VISIBLE else View.GONE
                 passkeyModeValue?.text =
-                    if (s.passkeyMode == "hook") "GMS" else "内置"
+                    if (s.passkeyMode == "hook") getString(R.string.passkey_mode_gms) else getString(R.string.passkey_mode_native)
                 passkeyManageRow?.visibility =
                     if (s.passkeySupportEnabled && s.passkeyMode == "native") View.VISIBLE else View.GONE
-                passkeyManageCount?.text = "${com.neo.browser.passkey.PasskeyStore.listAll(this@SettingsActivity).size} 个"
+                passkeyManageCount?.text = getString(R.string.passkey_count_fmt, com.neo.browser.passkey.PasskeyStore.listAll(this@SettingsActivity).size)
                 // customRules removed from settings UI
                 binding.swAdaptiveDark.isChecked = s.adaptiveDarkModeEnabled
                 binding.swDarkWeb.isChecked = s.forceDarkWeb
@@ -212,7 +212,7 @@ class SettingsActivity : AppCompatActivity() {
                     }
                 }
                 val label = android.widget.TextView(this).apply {
-                    text = "圈选搜图"
+                    text = getString(R.string.circle_to_search_title)
                     textSize = 15f
                     layoutParams = android.widget.LinearLayout.LayoutParams(
                         0,
@@ -470,7 +470,7 @@ class SettingsActivity : AppCompatActivity() {
                         res.plan.versionName
                     )
 
-                    is OtaUpdateManager.CheckResult.DebugBuild -> "Debug 版本不支持 OTA"
+                    is OtaUpdateManager.CheckResult.DebugBuild -> getString(R.string.ota_debug_unsupported)
 
                     else -> getString(R.string.up_to_date)
                 }
@@ -595,19 +595,19 @@ class SettingsActivity : AppCompatActivity() {
             return row to tvRight
         }
 
-        val (modeRow, modeVal) = makeRow("Passkey 方案", "内置") {
-            val options = arrayOf("内置", "GMS")
+        val (modeRow, modeVal) = makeRow(getString(R.string.passkey_mode_title), getString(R.string.passkey_mode_native)) {
+            val options = arrayOf(getString(R.string.passkey_mode_native), getString(R.string.passkey_mode_gms))
             val values = arrayOf("native", "hook")
             val cur = values.indexOf(repo.settings.value.passkeyMode).coerceAtLeast(0)
             MaterialAlertDialogBuilder(this)
-                .setTitle("选择 Passkey 方案")
+                .setTitle(R.string.passkey_mode_title)
                 .setSingleChoiceItems(options, cur) { dialog, which ->
                     repo.updateSettings { it.copy(passkeyMode = values[which]) }
                     dialog.dismiss()
                 }
                 .show()
         }
-        val (manageRow, manageVal) = makeRow("管理 Passkey", "0 个") {
+        val (manageRow, manageVal) = makeRow(getString(R.string.passkey_manage_title), getString(R.string.passkey_count_fmt, 0)) {
             showPasskeyManagerDialog()
         }
         passkeyModeRow = modeRow
@@ -619,9 +619,9 @@ class SettingsActivity : AppCompatActivity() {
 
         val s = repo.settings.value
         modeRow.visibility = if (s.passkeySupportEnabled) View.VISIBLE else View.GONE
-        modeVal.text = if (s.passkeyMode == "hook") "GMS" else "内置"
+        modeVal.text = if (s.passkeyMode == "hook") getString(R.string.passkey_mode_gms) else getString(R.string.passkey_mode_native)
         manageRow.visibility = if (s.passkeySupportEnabled && s.passkeyMode == "native") View.VISIBLE else View.GONE
-        manageVal.text = "${com.neo.browser.passkey.PasskeyStore.listAll(this).size} 个"
+        manageVal.text = getString(R.string.passkey_count_fmt, com.neo.browser.passkey.PasskeyStore.listAll(this).size)
     }
 
     private fun showPasskeyManagerDialog() {
@@ -697,7 +697,7 @@ class SettingsActivity : AppCompatActivity() {
             setPadding((20 * d).toInt(), (12 * d).toInt(), (20 * d).toInt(), 0)
         }
         val etRpName = android.widget.EditText(this).apply {
-            hint = "站点名称"
+            hint = "站点显示名（rpId 绑定不可修改）"
             setText(rec.rpName)
         }
         val etUser = android.widget.EditText(this).apply {
@@ -745,6 +745,10 @@ class SettingsActivity : AppCompatActivity() {
                 }
                 runCatching {
                     val (count, json) = com.neo.browser.passkey.PasskeyStore.exportEncrypted(this, pwd)
+                    if (count == 0) {
+                        Toast.makeText(this, R.string.passkey_export_empty, Toast.LENGTH_LONG).show()
+                        return@setPositiveButton
+                    }
                     val outFile = java.io.File(cacheDir, "neo_passkeys_backup.json")
                     outFile.writeText(json, Charsets.UTF_8)
                     val uri = androidx.core.content.FileProvider.getUriForFile(
@@ -753,6 +757,7 @@ class SettingsActivity : AppCompatActivity() {
                     val share = Intent(Intent.ACTION_SEND).apply {
                         type = "application/json"
                         putExtra(Intent.EXTRA_STREAM, uri)
+                        clipData = android.content.ClipData.newRawUri("neo_passkeys_backup", uri)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
                     startActivity(Intent.createChooser(share, "导出 $count 个 Passkey"))

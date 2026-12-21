@@ -298,4 +298,13 @@
     <string name="dl_thread_1">1 线程</string>
     <string name="dl_thread_4">4 线程</string>
     <string name="dl_thread_8">8 线程</string>
+    <string name="circle_to_search_title">圈选搜图</string>
+    <string name="passkey_mode_title">Passkey 方案</string>
+    <string name="passkey_mode_native">内置</string>
+    <string name="passkey_mode_gms">GMS</string>
+    <string name="passkey_manage_title">管理 Passkey</string>
+    <string name="passkey_count_fmt">%1$d 个</string>
+    <string name="passkey_export_empty">无可导出的 Passkey（旧版硬件密钥不支持导出）</string>
+    <string name="passkey_legacy_badge">[旧版硬件]</string>
+    <string name="ota_debug_unsupported">Debug 版本不支持 OTA</string>
 </resources>

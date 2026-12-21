@@ -60,6 +60,7 @@ class WebViewTabSurface(
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     private fun createWebView(context: Context): WebView {
         val wv = WebView(context)
+        wv.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
         wv.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = !isIncognito

@@ -201,10 +201,10 @@ object OtaUpdateManager {
                 }
 
                 is CheckResult.DebugBuild -> {
-                    onStatus?.invoke(false, "Debug 版本不支持 OTA")
+                    onStatus?.invoke(false, activity.getString(com.neo.browser.R.string.ota_debug_unsupported))
                     Toast.makeText(
                         activity,
-                        "Debug 版本不支持 OTA",
+                        com.neo.browser.R.string.ota_debug_unsupported,
                         Toast.LENGTH_SHORT
                     ).show()
                 }

@@ -216,7 +216,7 @@
     <string name="passkey_hook_status_missing">GMS Hook module not installed</string>
     <string name="passkey_install_btn">Install / Update Hook</string>
     <string name="passkey_uninstall_btn">Uninstall</string>
-    <string name="passkey_lsposed_note">Web passkeys rely on the GMS Hook module (requires Root + LSPosed). After installing, enable the module and scope it to Google Play Services in LSPosed, or the credential prompt won\'t appear.</string>
+    <string name="passkey_lsposed_note">Two modes supported: Built-in (no Hook/GMS required; keys encrypted with Keystore master key, supports password-protected export/import and CRUD) and GMS (requires Root + LSPosed; scope to Google Play Services).</string>
     <string name="passkey_not_enabled_toast">Passkey support is not enabled: install and enable the GMS Hook module in Settings</string>
     <string name="passkey_install_dialog_title">Install Passkey Support</string>
     <string name="passkey_install_dialog_message">Web passkeys require the GMS Hook module (requires Root + LSPosed). Tap \"Go to install\" to open Settings; after installing, enable the module and scope it to Google Play Services in LSPosed.</string>
@@ -298,4 +298,13 @@
     <string name="dl_thread_1">1 thread</string>
     <string name="dl_thread_4">4 threads</string>
     <string name="dl_thread_8">8 threads</string>
+    <string name="circle_to_search_title">Circle to Search</string>
+    <string name="passkey_mode_title">Passkey Mode</string>
+    <string name="passkey_mode_native">Built-in</string>
+    <string name="passkey_mode_gms">GMS</string>
+    <string name="passkey_manage_title">Manage Passkeys</string>
+    <string name="passkey_count_fmt">%1$d</string>
+    <string name="passkey_export_empty">No exportable passkeys (legacy hardware keys cannot be exported)</string>
+    <string name="passkey_legacy_badge">[Legacy HW]</string>
+    <string name="ota_debug_unsupported">OTA disabled in debug build</string>
 </resources>

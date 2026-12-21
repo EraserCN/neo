@@ -283,6 +283,24 @@ class BrowserRepository(context: Context) {
         }
     }
 
+    fun updateHistoryTitle(url: String, title: String) {
+        if (url.isBlank() || title.isBlank()) return
+        if (title == "新标签页" || title == "New Tab" || title == "about:blank") return
+        synchronized(lock) {
+            val current = _history.value
+            val idx = current.indexOfFirst { it.url == url }
+            if (idx < 0) return
+            val existing = current[idx]
+            if (existing.title == title) return
+            if (existing.title.isBlank() || existing.title == url || existing.title == "新标签页" || existing.title == "New Tab") {
+                val updated = current.toMutableList()
+                updated[idx] = existing.copy(title = title)
+                _history.value = updated
+                writeJson(historyFile, updated)
+            }
+        }
+    }
+
     fun clearHistory(todayOnly: Boolean = false, sinceMs: Long? = null) {
         synchronized(lock) {
             val updated = when {
