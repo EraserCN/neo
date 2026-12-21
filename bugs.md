@@ -70,8 +70,8 @@
   - get → `PasskeyStore` 查询：0 条直接回 no_passkey；1 条直接签（userVerified 时先 BiometricPrompt）；多条进 `GetPasskeyActivity` 选择。
 - `Fido2Ops`（原生 FIDO2）：
   - 密钥：AndroidKeyStore P-256（ES256），StrongBox 优先、TEE 回退，alias=`neo_pk_<credId>`；私钥不可导出；
-  - 注册："none" 自证明；authData = rpIdHash(32) + flags(UP|UV|AT=0x13) + signCount(0) + AAGUID(16 零字节) + credIdLen(2) + credId(16) + COSE 公钥；
-  - 登录：ECDSA SHA256withECDSA over authData||clientDataHash，signCount 递增落盘；
+  - 注册："none" 自证明；authData = rpIdHash(32) + flags(UP=0x01|UV=0x04|AT=0x40 => 0x45/0x41) + signCount(0) + AAGUID(16 零字节) + credIdLen(2) + credId(16) + COSE 公钥；
+  - 登录：ECDSA SHA256withECDSA over authData||clientDataHash，flags=UP(0x01)|UV(0x04) => 0x05/0x01，signCount 预递增并落盘；
   - clientDataJSON 手工拼装；origin 用 `JSONObject.quote` 包**一层**（quote 自带引号，外面不要再加一层——这里曾导致后端 500）。
 - `PasskeyStore`：元数据存 app 私有目录 `files/passkeys/passkeys.json`（id/rpId/userName/userHandle/signCount/userVerified）。
 - `PasskeyAuth`：BiometricPrompt 封装。**Android 14+ 上 keystore 对过期 auth token 不会自动重弹**（log: KEY_USER_NOT_AUTHENTICATED），必须先 BiometricPrompt 取新鲜 token，随后 60s 窗口内签名才能通过。
@@ -84,6 +84,8 @@
 5. credential 对象缺 `getClientExtensionResults()`（Hanko schema 在顶层调用）→ 同样静默回退。已补。
 6. CBOR 负整数编码：`cNint(v)=head(1,-1-v)` 必须传**负值**；最初传 1/2/3 产出 0xFE/0xFD/0xFC 非法字节（major type 7），attestationObject CBOR 整体非法 → 后端 500。
 7. clientDataJSON 的 origin 双重引号（`"origin":""https://...""`），非法 JSON → 后端 500。
+8. **`authenticatorData.flags` 位掩码错误**：此前写成 `0x01|0x10|0x02=0x13`（把 `BS` 置 1 且 `BE=0`，`AT` 与 `UV` 均为 0），违反 WebAuthn 规范并会导致严格后端报错/500。已改为标准位：`create` 用 `0x01|0x40|(uv?0x04:0)`（`0x45`/`0x41`），`get` 用 `0x01|(uv?0x04:0)`（`0x05`/`0x01`）；同时 `signCount` 改为先递增再签名落盘。
+9. `neo_passkey_intercept.js`：`rpId` 缺省回退改为 `location.hostname`（不再回退 `rp.name`）；`b64u()` 兼容 `DataView` / 带偏移的 `ArrayBufferView`。
 
 ### 已验证
 - 本地测试页 `tools/neo_passkey_test.html`（127.0.0.1，python http.server + adb reverse）：CREATE OK（instanceof=true、attestation 178B）、GET OK（DER 签名 71B、authData 37B）、UV 绑定密钥。

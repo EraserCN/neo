@@ -98,12 +98,14 @@
         <activity
             android:name=".passkey.CreatePasskeyActivity"
             android:exported="false"
-            android:label="@string/passkey_create_title" />
+            android:label="@string/passkey_create_title"
+            android:theme="@style/Theme.NeoBrowser.Transparent" />
 
         <activity
             android:name=".passkey.GetPasskeyActivity"
             android:exported="false"
-            android:label="@string/passkey_get_title" />
+            android:label="@string/passkey_get_title"
+            android:theme="@style/Theme.NeoBrowser.Transparent" />
 
         <activity
             android:name=".ui.GeckoWebAuthnActivity"

@@ -115,7 +115,13 @@ class SettingsActivity : AppCompatActivity() {
                 binding.rowLockTimeout.visibility = if (s.fingerprintLockEnabled) View.VISIBLE else View.GONE
                 binding.tvLockTimeoutValue.text = lockTimeoutLabel(s.fingerprintLockTimeoutSec)
                 binding.rowPasskeyButtons.visibility =
-                    if (s.passkeySupportEnabled) View.VISIBLE else View.GONE
+                    if (s.passkeySupportEnabled && s.passkeyMode == "hook") View.VISIBLE else View.GONE
+                passkeyModeRow?.visibility = if (s.passkeySupportEnabled) View.VISIBLE else View.GONE
+                passkeyModeValue?.text =
+                    if (s.passkeyMode == "hook") "GMS" else "内置"
+                passkeyManageRow?.visibility =
+                    if (s.passkeySupportEnabled && s.passkeyMode == "native") View.VISIBLE else View.GONE
+                passkeyManageCount?.text = "${com.neo.browser.passkey.PasskeyStore.listAll(this@SettingsActivity).size} 个"
                 // customRules removed from settings UI
                 binding.swAdaptiveDark.isChecked = s.adaptiveDarkModeEnabled
                 binding.swDarkWeb.isChecked = s.forceDarkWeb
@@ -345,6 +351,7 @@ class SettingsActivity : AppCompatActivity() {
                 repo.updateSettings { it.copy(passkeySupportEnabled = checked) }
             }
         }
+        setupPasskeyModeAndManagerRows(repo)
         binding.btnPasskeyInstall.setOnClickListener { startDownloadAndInstallHook() }
         binding.btnPasskeyUninstall.setOnClickListener {
             if (!PasskeyHookManager.uninstallHook(this)) {
@@ -549,6 +556,246 @@ class SettingsActivity : AppCompatActivity() {
                 applyAccentToSwitches(view.getChildAt(i))
             }
         }
+    }
+
+    private var passkeyModeRow: android.view.View? = null
+    private var passkeyModeValue: android.widget.TextView? = null
+    private var passkeyManageRow: android.view.View? = null
+    private var passkeyManageCount: android.widget.TextView? = null
+
+    private fun setupPasskeyModeAndManagerRows(repo: BrowserRepository) {
+        val swRow = binding.swPasskeySupport.parent as? android.view.ViewGroup ?: return
+        val card = swRow.parent as? android.view.ViewGroup ?: return
+        val insertIdx = card.indexOfChild(swRow) + 1
+        val d = resources.displayMetrics.density
+
+        fun makeRow(titleText: String, rightText: String, onClick: () -> Unit): Pair<android.widget.LinearLayout, android.widget.TextView> {
+            val tvTitle = android.widget.TextView(this).apply {
+                text = titleText
+                textSize = 15f
+                setTextColor(getColor(R.color.neo_on_surface))
+                layoutParams = android.widget.LinearLayout.LayoutParams(0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val tvRight = android.widget.TextView(this).apply {
+                text = rightText
+                textSize = 14f
+                setTextColor(getColor(R.color.neo_on_surface_muted))
+            }
+            val row = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                minimumHeight = (52 * d).toInt()
+                setPadding((16 * d).toInt(), (8 * d).toInt(), (16 * d).toInt(), (8 * d).toInt())
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { onClick() }
+                addView(tvTitle)
+                addView(tvRight)
+            }
+            return row to tvRight
+        }
+
+        val (modeRow, modeVal) = makeRow("Passkey 方案", "内置") {
+            val options = arrayOf("内置", "GMS")
+            val values = arrayOf("native", "hook")
+            val cur = values.indexOf(repo.settings.value.passkeyMode).coerceAtLeast(0)
+            MaterialAlertDialogBuilder(this)
+                .setTitle("选择 Passkey 方案")
+                .setSingleChoiceItems(options, cur) { dialog, which ->
+                    repo.updateSettings { it.copy(passkeyMode = values[which]) }
+                    dialog.dismiss()
+                }
+                .show()
+        }
+        val (manageRow, manageVal) = makeRow("管理 Passkey", "0 个") {
+            showPasskeyManagerDialog()
+        }
+        passkeyModeRow = modeRow
+        passkeyModeValue = modeVal
+        passkeyManageRow = manageRow
+        passkeyManageCount = manageVal
+        card.addView(modeRow, insertIdx)
+        card.addView(manageRow, insertIdx + 1)
+
+        val s = repo.settings.value
+        modeRow.visibility = if (s.passkeySupportEnabled) View.VISIBLE else View.GONE
+        modeVal.text = if (s.passkeyMode == "hook") "GMS" else "内置"
+        manageRow.visibility = if (s.passkeySupportEnabled && s.passkeyMode == "native") View.VISIBLE else View.GONE
+        manageVal.text = "${com.neo.browser.passkey.PasskeyStore.listAll(this).size} 个"
+    }
+
+    private fun showPasskeyManagerDialog() {
+        val records = com.neo.browser.passkey.PasskeyStore.listAll(this)
+        val labels = records.map { r ->
+            val tag = if (r.isExportable()) "可导出" else "旧版硬件"
+            "${r.rpId}  ·  ${r.displayName()}  [$tag]"
+        }.toMutableList()
+        val actions = arrayOf("新增", "导出备份", "导入备份")
+        val builder = MaterialAlertDialogBuilder(this)
+            .setTitle("管理 Passkey (${records.size})")
+        if (records.isEmpty()) {
+            builder.setMessage("暂无已保存的 Passkey。可在网页中创建，或点击下方新增 / 导入备份。")
+        } else {
+            builder.setItems(labels.toTypedArray()) { _, which ->
+                showEditPasskeyDialog(records[which])
+            }
+        }
+        builder.setPositiveButton(actions[0]) { _, _ -> showAddPasskeyDialog() }
+        builder.setNeutralButton(actions[1]) { _, _ -> showExportPasskeyDialog() }
+        builder.setNegativeButton(actions[2]) { _, _ -> showImportPasskeyDialog() }
+        builder.show()
+    }
+
+    private fun showAddPasskeyDialog() {
+        val d = resources.displayMetrics.density
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding((20 * d).toInt(), (12 * d).toInt(), (20 * d).toInt(), 0)
+        }
+        val etRp = android.widget.EditText(this).apply { hint = "站点域名（如 example.com）" }
+        val etUser = android.widget.EditText(this).apply { hint = "账号名 / 邮箱" }
+        box.addView(etRp)
+        box.addView(etUser)
+        MaterialAlertDialogBuilder(this)
+            .setTitle("新增 Passkey")
+            .setView(box)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton("创建") { _, _ ->
+                val rp = etRp.text.toString().trim()
+                val user = etUser.text.toString().trim()
+                if (rp.isBlank() || user.isBlank()) {
+                    Toast.makeText(this, "请填写站点和账号", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                val ch = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+                runCatching {
+                    com.neo.browser.passkey.Fido2Ops.createCredential(
+                        this,
+                        rpId = rp,
+                        rpName = rp,
+                        origin = "https://$rp",
+                        challengeB64u = com.neo.browser.passkey.Fido2Ops.b64uEncode(ch),
+                        userIdB64u = com.neo.browser.passkey.Fido2Ops.b64uEncode(user.toByteArray()),
+                        userName = user,
+                        displayName = user,
+                        excludeB64u = emptyList(),
+                        requireUv = true
+                    )
+                    Toast.makeText(this, "已创建", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(this, "创建失败：${it.message}", Toast.LENGTH_SHORT).show()
+                }
+                passkeyManageCount?.text = "${com.neo.browser.passkey.PasskeyStore.listAll(this).size} 个"
+            }
+            .show()
+    }
+
+    private fun showEditPasskeyDialog(rec: com.neo.browser.passkey.PasskeyRecord) {
+        val d = resources.displayMetrics.density
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding((20 * d).toInt(), (12 * d).toInt(), (20 * d).toInt(), 0)
+        }
+        val etRpName = android.widget.EditText(this).apply {
+            hint = "站点名称"
+            setText(rec.rpName)
+        }
+        val etUser = android.widget.EditText(this).apply {
+            hint = "账号显示名"
+            setText(rec.userName)
+        }
+        box.addView(etRpName)
+        box.addView(etUser)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(rec.rpId)
+            .setView(box)
+            .setPositiveButton("保存") { _, _ ->
+                com.neo.browser.passkey.PasskeyStore.update(
+                    this,
+                    rec.copy(
+                        rpName = etRpName.text.toString().trim().ifBlank { rec.rpId },
+                        userName = etUser.text.toString().trim()
+                    )
+                )
+                Toast.makeText(this, "已更新", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("删除") { _, _ ->
+                com.neo.browser.passkey.PasskeyStore.delete(this, rec.id)
+                passkeyManageCount?.text = "${com.neo.browser.passkey.PasskeyStore.listAll(this).size} 个"
+                Toast.makeText(this, "已删除", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    private fun showExportPasskeyDialog() {
+        val etPwd = android.widget.EditText(this).apply {
+            hint = "设置备份加密密码"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("加密导出 Passkey")
+            .setView(etPwd)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton("导出并分享") { _, _ ->
+                val pwd = etPwd.text.toString()
+                if (pwd.isEmpty()) {
+                    Toast.makeText(this, "请输入密码", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                runCatching {
+                    val (count, json) = com.neo.browser.passkey.PasskeyStore.exportEncrypted(this, pwd)
+                    val outFile = java.io.File(cacheDir, "neo_passkeys_backup.json")
+                    outFile.writeText(json, Charsets.UTF_8)
+                    val uri = androidx.core.content.FileProvider.getUriForFile(
+                        this, "$packageName.fileprovider", outFile
+                    )
+                    val share = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/json"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(share, "导出 $count 个 Passkey"))
+                }.onFailure {
+                    Toast.makeText(this, "导出失败：${it.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .show()
+    }
+
+    private fun showImportPasskeyDialog() {
+        val d = resources.displayMetrics.density
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding((20 * d).toInt(), (12 * d).toInt(), (20 * d).toInt(), 0)
+        }
+        val etJson = android.widget.EditText(this).apply {
+            hint = "粘贴加密备份 JSON 内容"
+            minLines = 3
+            maxLines = 6
+        }
+        val etPwd = android.widget.EditText(this).apply {
+            hint = "备份解密密码"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        box.addView(etJson)
+        box.addView(etPwd)
+        MaterialAlertDialogBuilder(this)
+            .setTitle("导入 Passkey 备份")
+            .setView(box)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton("导入") { _, _ ->
+                runCatching {
+                    val n = com.neo.browser.passkey.PasskeyStore.importEncrypted(
+                        this, etJson.text.toString().trim(), etPwd.text.toString()
+                    )
+                    passkeyManageCount?.text = "${com.neo.browser.passkey.PasskeyStore.listAll(this).size} 个"
+                    Toast.makeText(this, "已导入 $n 个 Passkey", Toast.LENGTH_SHORT).show()
+                }.onFailure {
+                    Toast.makeText(this, "导入失败：${it.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .show()
     }
 
     override fun onResume() {

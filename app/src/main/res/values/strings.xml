@@ -216,7 +216,7 @@
     <string name="passkey_hook_status_missing">GMS Hook 模块未安装</string>
     <string name="passkey_install_btn">安装 / 更新 Hook</string>
     <string name="passkey_uninstall_btn">卸载</string>
-    <string name="passkey_lsposed_note">网页 Passkey 依赖 GMS Hook 模块（需 Root + LSPosed）。安装后请在 LSPosed 中启用该模块并勾选 Google Play Services，否则不会弹出凭据窗。</string>
+    <string name="passkey_lsposed_note">支持两种方案：内置（免 Hook、免 GMS，私钥经 Keystore 主密钥加密存储，支持带密码导出/导入与增删改）与 GMS（需 Root + LSPosed，安装后勾选 Google Play Services）。</string>
     <string name="passkey_not_enabled_toast">Passkey 支持未启用：请在设置中安装并启用 GMS Hook 模块</string>
     <string name="passkey_install_dialog_title">安装 Passkey 支持</string>
     <string name="passkey_install_dialog_message">网页 Passkey 需要 GMS Hook 模块（需 Root + LSPosed）。点击“前往安装”打开设置页进行安装；安装后还需在 LSPosed 中启用模块并勾选 Google Play Services。</string>

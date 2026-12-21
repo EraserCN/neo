@@ -26,8 +26,19 @@ class ChangelogActivity : AppCompatActivity() {
 
     private val releaseHistory = listOf(
         ReleaseNote(
-            version = "v1.0.15",
+            version = "v1.0.16",
             tag = "当前版本",
+            items = listOf(
+                "原生 Passkey 桥升级为可导出加密存储：新建通行密钥使用 P-256（PKCS#8）软件密钥对并经 AndroidKeyStore AES-256-GCM 主密钥加密落盘，支持带密码加密导出/导入备份，向下兼容旧版不可导出硬件密钥",
+                "修复原生 Passkey 的 WebAuthn flags 位掩码错误（UP/UV/AT/BE/BS 现严格遵循规范）、rpId 缺省回退 location.hostname、BufferSource 兼容 DataView 与带偏移视图，以及 signCount 预递增",
+                "设置页新增 Passkey 方案切换（内置 / GMS）与完整的 Passkey 管理弹窗，支持新增、编辑名称、删除、加密导出分享与导入备份",
+                "优化 Passkey 创建与选择弹窗 UI：由全屏改为圆角底部弹窗，新增拖拽条、遮罩渐显与卡片滑入/滑出动画，并接入红/蓝强调色主题",
+                "全屏拦截层修复：notifyPageExitFullscreen 改调 __neoFsNativeCleanup，补充 [data-neo-fs] video 拉伸规则"
+            )
+        ),
+        ReleaseNote(
+            version = "v1.0.15",
+            tag = "代理拦截与多语言",
             items = listOf(
                 "修复 Gecko 内核（Redpill）广告拦截：新增内置本地代理拦截管线，HTTP 网页按路径关键词拦截、HTTPS 按域名拦截，禁用 QUIC 防止流量绕过代理；修复代理隧道并发拆除导致的偶发崩溃，拦截计数正常持久化",
                 "英文界面补全：二级菜单、标签页标题与卡片、「无痕/当前」徽标、长按菜单与新建下载弹窗全面支持英文；界面语言选择持久化，重启后保持所选语言",

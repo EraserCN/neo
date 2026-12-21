@@ -3139,10 +3139,11 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             .getOrDefault("")
     }
 
-    /** 注入免 hook 通行密钥拦截层（设置中启用 Passkey 支持时）。 */
+    /** 注入免 hook 通行密钥拦截层（设置中启用 Passkey 且方案为 native 时）。 */
     private fun injectPasskeyIntercept(tab: BrowserTab) {
         if (neoPasskeyInterceptJs.isEmpty()) return
-        if (!app.browserRepository.settings.value.passkeySupportEnabled) return
+        val s = app.browserRepository.settings.value
+        if (!s.passkeySupportEnabled || s.passkeyMode != "native") return
         runCatching { tab.surface.evaluateJavascript(neoPasskeyInterceptJs) }
     }
 

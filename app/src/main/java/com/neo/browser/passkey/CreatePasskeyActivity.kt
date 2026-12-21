@@ -2,10 +2,12 @@ package com.neo.browser.passkey
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.animation.DecelerateInterpolator
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.neo.browser.R
 import com.neo.browser.databinding.ActivityCreatePasskeyBinding
+import com.neo.browser.ui.ThemeAccentHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -33,8 +35,20 @@ class CreatePasskeyActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ThemeAccentHelper.applyEngineAccentTheme(this)
         binding = ActivityCreatePasskeyBinding.inflate(layoutInflater)
         setContentView(binding.root)
+
+        binding.passkeyScrim.alpha = 0f
+        binding.passkeyScrim.animate().alpha(1f).setDuration(220L).start()
+        binding.passkeySheet.post {
+            binding.passkeySheet.translationY = binding.passkeySheet.height.toFloat().coerceAtLeast(400f)
+            binding.passkeySheet.animate()
+                .translationY(0f)
+                .setDuration(280L)
+                .setInterpolator(DecelerateInterpolator(1.8f))
+                .start()
+        }
 
         val origin = intent.getStringExtra(EXTRA_ORIGIN).orEmpty()
         val user = intent.getStringExtra(EXTRA_DISPLAY_NAME)
@@ -42,7 +56,8 @@ class CreatePasskeyActivity : AppCompatActivity() {
         binding.tvTitle.text = getString(R.string.passkey_create_title)
         binding.tvOrigin.text = getString(R.string.passkey_create_origin_fmt, origin)
         binding.tvUser.text = getString(R.string.passkey_create_user_fmt, user)
-        binding.btnPasskeyCancel.setOnClickListener { finish() }
+        binding.passkeyScrim.setOnClickListener { animateDismiss() }
+        binding.btnPasskeyCancel.setOnClickListener { animateDismiss() }
         binding.btnPasskeySave.setOnClickListener {
             binding.btnPasskeySave.isEnabled = false
             if (Fido2Ops.userVerificationAvailable(this)) {
@@ -53,6 +68,15 @@ class CreatePasskeyActivity : AppCompatActivity() {
                 runCreate()
             }
         }
+    }
+
+    private fun animateDismiss() {
+        binding.passkeyScrim.animate().alpha(0f).setDuration(180L).start()
+        binding.passkeySheet.animate()
+            .translationY(binding.passkeySheet.height.toFloat().coerceAtLeast(400f))
+            .setDuration(200L)
+            .withEndAction { finish() }
+            .start()
     }
 
     private fun runCreate() {

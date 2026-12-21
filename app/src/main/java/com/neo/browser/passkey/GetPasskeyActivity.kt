@@ -3,12 +3,14 @@ package com.neo.browser.passkey
 import android.content.Intent
 import android.os.Bundle
 import android.view.Gravity
+import android.view.animation.DecelerateInterpolator
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.neo.browser.R
 import com.neo.browser.databinding.ActivityGetPasskeyBinding
+import com.neo.browser.ui.ThemeAccentHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -30,9 +32,22 @@ class GetPasskeyActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ThemeAccentHelper.applyEngineAccentTheme(this)
         binding = ActivityGetPasskeyBinding.inflate(layoutInflater)
         setContentView(binding.root)
         binding.tvTitle.text = getString(R.string.passkey_get_title)
+
+        binding.passkeyScrim.alpha = 0f
+        binding.passkeyScrim.animate().alpha(1f).setDuration(220L).start()
+        binding.passkeySheet.post {
+            binding.passkeySheet.translationY = binding.passkeySheet.height.toFloat().coerceAtLeast(400f)
+            binding.passkeySheet.animate()
+                .translationY(0f)
+                .setDuration(280L)
+                .setInterpolator(DecelerateInterpolator(1.8f))
+                .start()
+        }
+        binding.passkeyScrim.setOnClickListener { animateDismiss() }
 
         val tabId = intent.getIntExtra(EXTRA_TAB_ID, -1)
         val reqId = intent.getIntExtra(EXTRA_REQ_ID, -1)
@@ -85,6 +100,15 @@ class GetPasskeyActivity : AppCompatActivity() {
                 ).also { it.topMargin = dp(4); it.bottomMargin = dp(4) }
             )
         }
+    }
+
+    private fun animateDismiss() {
+        binding.passkeyScrim.animate().alpha(0f).setDuration(180L).start()
+        binding.passkeySheet.animate()
+            .translationY(binding.passkeySheet.height.toFloat().coerceAtLeast(400f))
+            .setDuration(200L)
+            .withEndAction { finish() }
+            .start()
     }
 
     private fun finishWith(tabId: Int, reqId: Int, ok: Boolean, json: String) {

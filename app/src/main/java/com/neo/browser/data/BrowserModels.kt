@@ -108,6 +108,8 @@ data class BrowserSettings(
     val matrixCrtEnabled: Boolean = true,
     val matrixGlitchEnabled: Boolean = true,
     val passkeySupportEnabled: Boolean = false,
+    /** Passkey 方案："native"（内置可导出）或 "hook"（GMS Hook）。 */
+    val passkeyMode: String = "native",
     /** 用户通过元素拾取器自定义的过滤规则（host 后缀匹配 + CSS 选择器）。 */
     val customFilterRules: List<FilterRuleItem> = emptyList(),
     /** 指纹锁：启用后 app 数据加密存储（密钥存 TEE），每次打开需验证。 */

@@ -1,28 +1,36 @@
 package com.neo.browser.passkey
 
 import android.content.Context
-import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.biometric.BiometricManager
 import java.math.BigInteger
+import java.security.KeyFactory
+import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.MessageDigest
-import java.security.Signature
+import java.security.PrivateKey
 import java.security.SecureRandom
+import java.security.Signature
 import java.security.interfaces.ECPublicKey
-import java.security.KeyPairGenerator
 import java.security.spec.ECGenParameterSpec
+import java.security.spec.PKCS8EncodedKeySpec
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 
 /**
- * 原生 WebAuthn（FIDO2）操作：密钥由 Android Keystore（TEE）生成与保管，
- * 断言签名 ECDSA P-256/SHA-256，注册使用 "none" 自证明。
- * 不依赖 GMS、系统 Credential Manager 或任何 hook，配合注入脚本
- * assets/neo_passkey_intercept.js 实现免 hook 的通行密钥注册/登录。
+ * 原生 WebAuthn（FIDO2）操作：
+ * - 新建通行密钥使用应用层可导出 P-256 密钥对（PKCS#8），经 AndroidKeyStore AES-256-GCM 主密钥
+ *   加密后存入 PasskeyStore（支持带密码加密导出/导入与多设备备份）；
+ * - 向下兼容旧版直接保存在 AndroidKeyStore 的不可导出密钥；
+ * - 断言签名 ECDSA P-256/SHA-256，注册使用 "none" 自证明。
  */
 object Fido2Ops {
 
     private const val KS = "AndroidKeyStore"
+    private const val MASTER_ALIAS = "neo_pk_master_v1"
 
     class PasskeyException(message: String) : Exception(message)
 
@@ -101,22 +109,42 @@ object Fido2Ops {
             (signCount shr 8).toByte(), signCount.toByte()
         )
 
-    private fun genKey(alias: String, uv: Boolean, strongBox: Boolean) {
-        val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, KS)
-        val b = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
-            .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-            .setDigests(KeyProperties.DIGEST_SHA256)
-            .setUserAuthenticationRequired(uv)
-            .setInvalidatedByBiometricEnrollment(false)
-        if (uv) {
-            b.setUserAuthenticationParameters(
-                60,
-                KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL
+    private fun getOrCreateMasterKey(): SecretKey {
+        val ks = KeyStore.getInstance(KS).apply { load(null) }
+        (ks.getKey(MASTER_ALIAS, null) as? SecretKey)?.let { return it }
+        val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KS)
+        kg.init(
+            KeyGenParameterSpec.Builder(
+                MASTER_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
             )
-        }
-        if (strongBox && Build.VERSION.SDK_INT >= 28) b.setIsStrongBoxBacked(true)
-        kpg.initialize(b.build())
-        kpg.generateKeyPair()
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .setUserAuthenticationRequired(false)
+                .build()
+        )
+        return kg.generateKey()
+    }
+
+    /** 使用本机 AndroidKeyStore 主密钥加密私钥（返回 iv + ciphertext 的 base64url）。 */
+    fun sealWithMasterKey(plain: ByteArray): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateMasterKey())
+        val iv = cipher.iv
+        val ct = cipher.doFinal(plain)
+        return b64uEncode(iv + ct)
+    }
+
+    /** 使用本机 AndroidKeyStore 主密钥解密私钥。 */
+    fun unsealWithMasterKey(sealedB64u: String): ByteArray {
+        val raw = b64uDecode(sealedB64u)
+        if (raw.size <= 12) throw PasskeyException("corrupted key data")
+        val iv = raw.copyOfRange(0, 12)
+        val ct = raw.copyOfRange(12, raw.size)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, getOrCreateMasterKey(), GCMParameterSpec(128, iv))
+        return cipher.doFinal(ct)
     }
 
     data class CreateResult(
@@ -125,7 +153,7 @@ object Fido2Ops {
         val clientDataJson: String
     )
 
-    /** 注册：生成 Keystore 密钥并产出 "none" 格式 attestation。 */
+    /** 注册：生成可导出 P-256 密钥对（经 Keystore 主密钥加密存储）并产出 "none" 格式 attestation。 */
     fun createCredential(
         context: Context,
         rpId: String,
@@ -144,34 +172,21 @@ object Fido2Ops {
         if (exclude.any { it.contentEquals(credId) }) throw PasskeyException("credential already exists")
 
         val uv = requireUv && userVerificationAvailable(context)
-        val alias = "neo_pk_" + b64uEncode(credId)
-        val ks = KeyStore.getInstance(KS).apply { load(null) }
-        var created = false
-        runCatching { genKey(alias, uv, strongBox = true) }.onSuccess { created = true }
-        if (!created) runCatching { genKey(alias, uv, strongBox = false) }.onSuccess { created = true }
-        if (!created) throw PasskeyException("keystore keygen failed")
+        val kpg = KeyPairGenerator.getInstance("EC")
+        kpg.initialize(ECGenParameterSpec("secp256r1"), SecureRandom())
+        val kp = kpg.generateKeyPair()
+        val pub = kp.public as? ECPublicKey ?: throw PasskeyException("invalid generated key")
+        val pkcs8 = kp.private.encoded ?: throw PasskeyException("private key not exportable")
+        val sealedKey = sealWithMasterKey(pkcs8)
 
-        // AndroidKeyStore 的 getKey() 返回私钥包装类，公钥需从证书取
-        val pub = KeyStore.getInstance(KS).apply { load(null) }
-            .getCertificate(alias)?.publicKey as? ECPublicKey
-            ?: throw PasskeyException("no public key in keystore")
-        val challenge = b64uDecode(challengeB64u)
         val cdj = clientDataJson("webauthn.create", challengeB64u, origin)
-        val flags = 0x01 or 0x10 or if (uv) 0x02 else 0 // UP | AT | UV?
+        // UP(0x01) | BE(0x08) | BS(0x10) | AT(0x40) | UV(0x04)?
+        val flags = 0x01 or 0x08 or 0x10 or 0x40 or if (uv) 0x04 else 0
         val authData = authDataHeader(sha256(rpId.toByteArray(Charsets.UTF_8)), flags, 0) +
-                ByteArray(16) + // AAGUID（零值，表示非认证器联盟注册）
+                ByteArray(16) + // AAGUID（零值）
                 byteArrayOf((credId.size shr 8).toByte(), credId.size.toByte()) +
                 credId +
                 cosePublicKey(pub)
-
-        if (uv) {
-            // 触发一次 Keystore 用户验证（生物识别/锁屏凭据），兑现 UV 承诺
-            val sig = Signature.getInstance("SHA256withECDSA")
-            sig.initSign(ks.getKey(alias, null) as java.security.PrivateKey)
-            sig.update(authData)
-            sig.update(sha256(cdj))
-            sig.sign()
-        }
 
         val attestation = head(5, 3) +
                 cText("fmt") + cText("none") +
@@ -188,7 +203,9 @@ object Fido2Ops {
                 userHandle = userIdB64u.ifBlank { null },
                 createdAt = System.currentTimeMillis(),
                 signCount = 0,
-                userVerified = uv
+                userVerified = uv,
+                encryptedPrivateKey = sealedKey,
+                backedUp = true
             )
         )
         return CreateResult(b64uEncode(credId), b64uEncode(attestation), b64uEncode(cdj))
@@ -217,17 +234,25 @@ object Fido2Ops {
     ): GetResult {
         val rec = PasskeyStore.get(context, credentialId) ?: throw PasskeyException("no passkey")
         if (rec.rpId != rpId) throw PasskeyException("rpId mismatch")
-        val ks = KeyStore.getInstance(KS).apply { load(null) }
-        val challenge = b64uDecode(challengeB64u)
+        val privateKey: PrivateKey = if (!rec.encryptedPrivateKey.isNullOrBlank()) {
+            val pkcs8 = unsealWithMasterKey(rec.encryptedPrivateKey)
+            KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(pkcs8))
+        } else {
+            val ks = KeyStore.getInstance(KS).apply { load(null) }
+            ks.getKey(rec.alias(), null) as? PrivateKey
+                ?: throw PasskeyException("missing keystore key")
+        }
         val cdj = clientDataJson("webauthn.get", challengeB64u, origin)
-        val flags = 0x01 or if (rec.userVerified) 0x02 else 0 // UP | UV?
-        val authData = authDataHeader(sha256(rpId.toByteArray(Charsets.UTF_8)), flags, rec.signCount)
+        // UP(0x01) | (BE|BS if backedUp) | UV(0x04)?
+        val flags = 0x01 or (if (rec.backedUp) 0x18 else 0) or (if (rec.userVerified) 0x04 else 0)
+        val nextCount = rec.signCount + 1
+        val authData = authDataHeader(sha256(rpId.toByteArray(Charsets.UTF_8)), flags, nextCount)
         val sig = Signature.getInstance("SHA256withECDSA")
-        sig.initSign(ks.getKey(rec.alias(), null) as java.security.PrivateKey)
+        sig.initSign(privateKey)
         sig.update(authData)
         sig.update(sha256(cdj))
         val signature = sig.sign()
-        PasskeyStore.updateSignCount(context, rec.id, rec.signCount + 1)
+        PasskeyStore.updateSignCount(context, rec.id, nextCount)
         return GetResult(
             credentialId = rec.id,
             authenticatorData = b64uEncode(authData),
