@@ -224,6 +224,12 @@
     <string name="passkey_downloading">Downloading Hook module...</string>
     <string name="passkey_download_failed_fmt">Download failed: %1$s</string>
     <string name="passkey_uninstall_failed">Unable to launch the uninstaller</string>
+    <string name="passkey_create_title">Save passkey</string>
+    <string name="passkey_create_origin_fmt">Create for %1$s</string>
+    <string name="passkey_create_user_fmt">Account: %1$s</string>
+    <string name="passkey_save">Save</string>
+    <string name="passkey_get_title">Choose a passkey</string>
+    <string name="passkey_verify_title">Verify your identity to use the passkey</string>
     <string name="whitelist_title">Dark Mode Web Whitelist</string>
     <string name="whitelist_empty_message">No domains whitelisted yet.\nWhitelisted sites keep their original colors in dark mode.</string>
     <string name="whitelist_add_domain">Add domain</string>

@@ -44,11 +44,13 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.Lifecycle
 import androidx.recyclerview.widget.GridLayoutManager
@@ -91,6 +93,10 @@ import com.neo.browser.extensions.BrowserTabHost
 import com.neo.browser.extensions.ExtensionSource
 import com.neo.browser.extensions.InstalledExtension
 import com.neo.browser.extensions.TabSnapshot
+import com.neo.browser.passkey.CreatePasskeyActivity
+import com.neo.browser.passkey.Fido2Ops
+import com.neo.browser.passkey.GetPasskeyActivity
+import com.neo.browser.passkey.PasskeyStore
 import com.neo.browser.security.AppLockManager
 import com.neo.browser.update.OtaUpdateManager
 import kotlinx.coroutines.Dispatchers
@@ -1967,15 +1973,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         attachEdgeSwipeAndContextMenu(tab)
         tabs.add(tab)
 
-        binding.webViewContainer.addView(
-            tab.surfaceView,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-        )
-        tab.surfaceView.visibility = View.GONE
-
+        // Fenix 式：新建标签不立即挂视图，由 switchToTab 的 ensureSurfaceAttached
+        // 按需挂载（活动标签挂载，后台标签保持 detach）。
         if (switchTo || activeTabIndex < 0) {
             switchToTab(tabs.size - 1)
         } else {
@@ -1993,6 +1992,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     private fun switchToTab(index: Int) {
         if (index !in tabs.indices) return
+        if (customView != null) onHideCustomView()
         if (::binding.isInitialized) setVideoBarVisible(false)
         scheduleTabSessionSave()
         currentTab()?.refreshThumbnail()
@@ -2003,10 +2003,18 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         tabs.forEachIndexed { i, tab ->
             tab.isActiveTab = (i == index)
             tab.setBackgrounded(i != index)
-            tab.surfaceView.visibility = when {
-                i != index || tab.isHome -> View.GONE
-                tab.isSurfaceReadyForDisplay -> View.VISIBLE
-                else -> View.INVISIBLE
+            if (i == index) {
+                ensureSurfaceAttached(tab)
+                tab.surfaceView.visibility = when {
+                    tab.isHome -> View.GONE
+                    tab.isSurfaceReadyForDisplay -> View.VISIBLE
+                    else -> View.INVISIBLE
+                }
+            } else {
+                // Fenix 式标签生命周期：非活动标签的 surface 从视图树 detach，
+                // 保证同一时刻只有活动 GeckoView 处于可聚焦状态，
+                // 否则 Gecko 的 focused-tab 门控会认错焦点对象拒绝全屏。
+                detachSurface(tab)
             }
         }
         enforceTabMemoryBudget(maxLiveTabs = 5)
@@ -2016,7 +2024,40 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         app.extensionManager.notifyTabActivated(active.id)
         updateStatusBarThemeColor(active.themeColor)
         syncUiToActiveTab()
+        focusActiveSurface()
         updateMediaPolling()
+    }
+
+    /**
+     * GeckoView 只在自身持有 view 焦点时才向内容进程发 SetFocused，
+     * 浏览上下文未 focused 时 requestFullscreen 会被 Gecko 拒绝
+     * （"not in the currently focused tab"）。多标签下切换/恢复后需显式请求焦点。
+     */
+    private fun focusActiveSurface() {
+        val v = currentTab()?.surfaceView ?: return
+        // INVISIBLE 也可持有焦点；仅 GONE 时跳过
+        if (v.visibility != View.GONE) v.requestFocus()
+    }
+
+    /** 确保标签 surface 挂在 webViewContainer 上（切回活动标签时重挂）。 */
+    private fun ensureSurfaceAttached(tab: BrowserTab) {
+        val v = tab.surfaceView
+        val container = binding.webViewContainer
+        if (v.parent === container) return
+        (v.parent as? android.view.ViewGroup)?.removeView(v)
+        container.addView(
+            v,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+    }
+
+    /** 从视图树摘掉标签 surface（非活动标签，Fenix 式 detach）。 */
+    private fun detachSurface(tab: BrowserTab) {
+        val v = tab.surfaceView
+        if (v.parent != null) (v.parent as android.view.ViewGroup).removeView(v)
     }
 
     private fun loadInActiveTab(url: String) {
@@ -3086,8 +3127,29 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         }
     }
 
+    /** 注入网页全屏拦截层；须在文档就绪后（commit/finish）注入，PageStart 时新文档未建、
+     *  javascript: 求值会落在旧上下文里白打。脚本自带 __neoFsI  guards 可重复注入。 */
+    private fun injectFsIntercept(tab: BrowserTab) {
+        if (neoFsInterceptJs.isEmpty()) return
+        runCatching { tab.surface.evaluateJavascript(neoFsInterceptJs) }
+    }
+
+    private val neoPasskeyInterceptJs: String by lazy {
+        runCatching { assets.open("neo_passkey_intercept.js").bufferedReader().use { it.readText() } }
+            .getOrDefault("")
+    }
+
+    /** 注入免 hook 通行密钥拦截层（设置中启用 Passkey 支持时）。 */
+    private fun injectPasskeyIntercept(tab: BrowserTab) {
+        if (neoPasskeyInterceptJs.isEmpty()) return
+        if (!app.browserRepository.settings.value.passkeySupportEnabled) return
+        runCatching { tab.surface.evaluateJavascript(neoPasskeyInterceptJs) }
+    }
+
     override fun onTabPageCommitVisible(tabId: Int, url: String) {
         val tab = tabs.firstOrNull { it.id == tabId } ?: return
+        injectFsIntercept(tab)
+        injectPasskeyIntercept(tab)
         DarkReaderEngine.applyToTab(this, tab, app.browserRepository.settings.value)
         DeepAdFilter.applyToTab(tab, url, app.browserRepository.settings.value)
         if (currentTab()?.id == tabId) {
@@ -3097,6 +3159,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     override fun onTabPageFinished(tabId: Int, url: String) {
         val tab = tabs.firstOrNull { it.id == tabId } ?: return
+        injectFsIntercept(tab)
+        injectPasskeyIntercept(tab)
         DarkReaderEngine.applyToTab(this, tab, app.browserRepository.settings.value)
         DeepAdFilter.applyToTab(tab, url, app.browserRepository.settings.value)
         if (!tab.isIncognito) {
@@ -3241,18 +3305,201 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         }
         customView = view
         customViewExitCallback = onExit
-        binding.fullscreenContainer.addView(view)
+        // GeckoView 全屏时直接传入自身，此时仍挂在标签容器里；
+        // 必须先移除旧父级再 addView，否则抛 IllegalStateException 闪退
+        (view.parent as? ViewGroup)?.removeView(view)
+        binding.fullscreenContainer.addView(
+            view,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
         binding.fullscreenContainer.visibility = View.VISIBLE
+        setFullscreenImmersive(true)
         updateBackCallbackState()
     }
 
     override fun onHideCustomView() {
+        val v = customView
         customView?.let { binding.fullscreenContainer.removeView(it) }
         customView = null
+        if (v != null && tabs.any { it.surfaceView === v }) {
+            // 全屏退出后把 GeckoView 归还标签容器，并按标签状态恢复可见性
+            binding.webViewContainer.addView(
+                v,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+            syncUiToActiveTab()
+            focusActiveSurface()
+        }
         customViewExitCallback?.invoke()
         customViewExitCallback = null
         binding.fullscreenContainer.visibility = View.GONE
+        setFullscreenImmersive(false)
         updateBackCallbackState()
+    }
+
+    /** 全屏视频进入/退出时隐藏/恢复系统状态栏与导航栏（沉浸式）。 */
+    private fun setFullscreenImmersive(enter: Boolean) {
+        val controller = WindowInsetsControllerCompat(window, binding.root)
+        if (enter) {
+            controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    // --- 方案 B：网页全屏拦截层 ---
+    // GeckoView 140 的 focused-tab 门控拒绝 requestFullscreen，App 公开 API 喂不对它的
+    // 内部焦点信号；改由注入脚本（assets/neo_fs_intercept.js）拦截全屏请求，伪造全屏态
+    // 通知这里复用 fullscreenContainer + 沉浸式，播放仍留在 Gecko。
+
+    private val neoFsInterceptJs: String by lazy {
+        runCatching { assets.open("neo_fs_intercept.js").bufferedReader().use { it.readText() } }
+            .getOrDefault("")
+    }
+
+    private fun enterWebFullscreen() {
+        val tab = currentTab() ?: return
+        if (customView != null) return
+        onShowCustomView(tab.surfaceView) { notifyPageExitFullscreen() }
+    }
+
+    private fun exitWebFullscreen() {
+        if (customView == null) return
+        onHideCustomView()
+    }
+
+    /** 返回键退出时页面不知道自己"退过"全屏，通知它复位伪造态（不回调原生，避免循环）。 */
+    private fun notifyPageExitFullscreen() {
+        val tab = currentTab() ?: return
+        runCatching {
+            tab.surface.evaluateJavascript(
+                "try{window.__neoFsNativeCleanup&&window.__neoFsNativeCleanup()}catch(e){}"
+            )
+        }
+    }
+
+    private fun handleNeoFsMessage(type: String) {
+        when (type) {
+            "enter" -> enterWebFullscreen()
+            "exit" -> exitWebFullscreen()
+        }
+    }
+
+    // --- 免 hook Passkey 桥：JS 拦截 navigator.credentials，原生 Keystore FIDO2 完成签名 ---
+
+    private val passkeyCreateLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { onPasskeyActivityResult(it) }
+
+    private val passkeyGetLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { onPasskeyActivityResult(it) }
+
+    private fun handleNeoPkMessage(raw: String) {
+        val parts = raw.split("|", limit = 3)
+        if (parts.size < 3) return
+        val type = parts[0]
+        val reqId = parts[1].toIntOrNull() ?: return
+        val o = runCatching { JSONObject(parts[2]) }.getOrNull() ?: return
+        val tabId = currentTab()?.id ?: -1
+        when (type) {
+            "create" -> {
+                val i = Intent(this, CreatePasskeyActivity::class.java)
+                    .putExtra(CreatePasskeyActivity.EXTRA_TAB_ID, tabId)
+                    .putExtra(CreatePasskeyActivity.EXTRA_REQ_ID, reqId)
+                    .putExtra(CreatePasskeyActivity.EXTRA_RP_ID, o.optString("rpId"))
+                    .putExtra(CreatePasskeyActivity.EXTRA_ORIGIN, o.optString("origin"))
+                    .putExtra(CreatePasskeyActivity.EXTRA_CHALLENGE, o.optString("challenge"))
+                    .putExtra(CreatePasskeyActivity.EXTRA_USER_ID, o.optString("userId"))
+                    .putExtra(CreatePasskeyActivity.EXTRA_USER_NAME, o.optString("userName"))
+                    .putExtra(CreatePasskeyActivity.EXTRA_DISPLAY_NAME, o.optString("displayName"))
+                    .putExtra(CreatePasskeyActivity.EXTRA_UV, o.optBoolean("uv", true))
+                o.optJSONArray("exclude")?.let { arr ->
+                    i.putExtra(
+                        CreatePasskeyActivity.EXTRA_EXCLUDE,
+                        Array(arr.length()) { arr.optString(it) }
+                    )
+                }
+                passkeyCreateLauncher.launch(i)
+            }
+
+            "get" -> {
+                val rpId = o.optString("rpId")
+                val origin = o.optString("origin")
+                val challenge = o.optString("challenge")
+                val allow = o.optJSONArray("allow")?.let { arr ->
+                    (0 until arr.length()).map { arr.optString(it) }
+                }.orEmpty()
+                val records = PasskeyStore.list(this, rpId, allow)
+                when {
+                    records.isEmpty() -> resolvePasskey(tabId, reqId, false, "{\"error\":\"no_passkey\"}")
+                    records.size == 1 -> {
+                        val rec = records[0]
+                        val doSign = {
+                            lifecycleScope.launch(Dispatchers.IO) {
+                                val r = runCatching {
+                                    Fido2Ops.signAssertion(this@MainActivity, rpId, origin, challenge, rec.id)
+                                }
+                                val (ok, json) = r.fold(
+                                    onSuccess = { true to it.toJson() },
+                                    onFailure = {
+                                        false to "{\"error\":" + JSONObject.quote(
+                                            it.message ?: "passkey failed"
+                                        ) + "}"
+                                    }
+                                )
+                                withContext(Dispatchers.Main) { resolvePasskey(tabId, reqId, ok, json) }
+                            }
+                        }
+                        if (rec.userVerified) {
+                            com.neo.browser.passkey.PasskeyAuth.authenticate(this) { ok ->
+                                if (ok) doSign()
+                            }
+                        } else {
+                            doSign()
+                        }
+                    }
+
+                    else -> {
+                        val i = Intent(this, GetPasskeyActivity::class.java)
+                            .putExtra(GetPasskeyActivity.EXTRA_TAB_ID, tabId)
+                            .putExtra(GetPasskeyActivity.EXTRA_REQ_ID, reqId)
+                            .putExtra(GetPasskeyActivity.EXTRA_RP_ID, rpId)
+                            .putExtra(GetPasskeyActivity.EXTRA_ORIGIN, origin)
+                            .putExtra(GetPasskeyActivity.EXTRA_CHALLENGE, challenge)
+                            .putExtra("pk_allow", Array(allow.size) { allow[it] })
+                        passkeyGetLauncher.launch(i)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun onPasskeyActivityResult(result: ActivityResult) {
+        val d = result.data ?: return
+        resolvePasskey(
+            d.getIntExtra(CreatePasskeyActivity.EXTRA_TAB_ID, -1),
+            d.getIntExtra(CreatePasskeyActivity.EXTRA_REQ_ID, -1),
+            d.getBooleanExtra(CreatePasskeyActivity.EXTRA_OK, false),
+            d.getStringExtra(CreatePasskeyActivity.EXTRA_JSON) ?: "{}"
+        )
+    }
+
+    private fun resolvePasskey(tabId: Int, reqId: Int, ok: Boolean, json: String) {
+        val tab = tabs.firstOrNull { it.id == tabId } ?: return
+        runCatching {
+            tab.surface.evaluateJavascript(
+                "window.__neoPkResolve($reqId,$ok," + JSONObject.quote(json) + ")"
+            )
+        }
     }
 
     override fun onJsAlert(message: String, onDone: () -> Unit) {
@@ -3273,6 +3520,17 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     }
 
     override fun onJsPrompt(message: String, defaultValue: String, onResult: (String?) -> Unit) {
+        if (message.startsWith("NEO_FS::")) {
+            onResult("")
+            val type = message.removePrefix("NEO_FS::")
+            runOnUiThread { handleNeoFsMessage(type) }
+            return
+        }
+        if (message.startsWith("NEO_PK::")) {
+            onResult("")
+            runOnUiThread { handleNeoPkMessage(message.removePrefix("NEO_PK::")) }
+            return
+        }
         val picked = DeepAdFilter.parsePickerMessage(message)
         if (picked != null) {
             onResult("")
@@ -3841,6 +4099,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     override fun closeTab(tabId: Int) {
         val idx = tabs.indexOfFirst { it.id == tabId }
         if (idx < 0) return
+        if (customView != null && tabs[idx].surfaceView === customView) onHideCustomView()
         if (systemMediaTabId == tabId) releaseSystemMediaSession()
         val target = tabs.removeAt(idx)
         scheduleTabSessionSave()

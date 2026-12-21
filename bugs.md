@@ -54,3 +54,54 @@
 - 应用更新后需 `am force-stop com.google.android.gms` 使 hook 重新加载（GMS 进程重启）。
 - 双设备在线时 adb 必须 `-s` 指定 serial。
 - Changelog/README 目前写着 passkey 不受支持（241b67e 加的），若 hook 方案产品化需改措辞。
+
+## [进行中] 免 hook Passkey 原生桥 —— 本地链路已验证，passkeys.io 注册仍被后端 500 拒绝
+
+**状态**：交接项。原生（无 GMS / 无 LSPosed / 不走系统 Credential Manager）passkey 链路在本地测试页全链路验证通过；真实站点 www.passkeys.io（Hanko demo）上 attestation 能成功提交，但 Hanko 后端 `webauthn_verify_attestation_response` 恒返回 500 technical_error。attestation 字节已验证正确，后续排查方向见末尾。
+
+### 架构（完全绕开 GMS / LSPosed / 系统 Credential Manager）
+- `app/src/main/assets/neo_passkey_intercept.js`：注入顶帧（注入时机与全屏拦截层相同：onTabPageCommitVisible/onTabPageFinished；受设置 `passkeySupportEnabled` 开关门控）。覆写 `Credentials.prototype.create/get`：
+  - 仅拦截带 `publicKey` 的请求，其余原样透传原实现；
+  - BufferSource 编码为 base64url，经 `window.prompt("NEO_PK::<type>|<id>|<json>")` 传给原生（复用 onJsPrompt 桥）；
+  - 原生经 `evaluateJavascript("window.__neoPkResolve(id,ok,json)")` 回传结果；
+  - JS 侧用 `Object.create(PublicKeyCredential.prototype)` + `defineProperty` 构造返回对象。**注意属性必须 writable:true 且 enumerable:true**（Hanko 序列化器会往源对象回写派生值，严格模式下写只读属性抛 TypeError），且 **credential 对象本身必须带 `getClientExtensionResults()`**（schema 在顶层调用，不是 response 上）。
+- `MainActivity.onJsPrompt` 的 `NEO_PK::` 分支 → `handleNeoPkMessage`：
+  - create → `CreatePasskeyActivity`（确认页：站点+账号；生物识别可用时先 `PasskeyAuth.authenticate`）→ `Fido2Ops.createCredential`；
+  - get → `PasskeyStore` 查询：0 条直接回 no_passkey；1 条直接签（userVerified 时先 BiometricPrompt）；多条进 `GetPasskeyActivity` 选择。
+- `Fido2Ops`（原生 FIDO2）：
+  - 密钥：AndroidKeyStore P-256（ES256），StrongBox 优先、TEE 回退，alias=`neo_pk_<credId>`；私钥不可导出；
+  - 注册："none" 自证明；authData = rpIdHash(32) + flags(UP|UV|AT=0x13) + signCount(0) + AAGUID(16 零字节) + credIdLen(2) + credId(16) + COSE 公钥；
+  - 登录：ECDSA SHA256withECDSA over authData||clientDataHash，signCount 递增落盘；
+  - clientDataJSON 手工拼装；origin 用 `JSONObject.quote` 包**一层**（quote 自带引号，外面不要再加一层——这里曾导致后端 500）。
+- `PasskeyStore`：元数据存 app 私有目录 `files/passkeys/passkeys.json`（id/rpId/userName/userHandle/signCount/userVerified）。
+- `PasskeyAuth`：BiometricPrompt 封装。**Android 14+ 上 keystore 对过期 auth token 不会自动重弹**（log: KEY_USER_NOT_AUTHENTICATED），必须先 BiometricPrompt 取新鲜 token，随后 60s 窗口内签名才能通过。
+
+### 本轮已修复的 bug（均真机验证）
+1. `KeyPairGenerator.initialize()` 后必须 `generateKeyPair()`（最初漏调用，getKey 返回 null）。
+2. AndroidKeyStore `getKey()` 返回私钥包装类；公钥需取 `getCertificate(alias).publicKey`。
+3. keystore 过期 auth token 不自动重弹 → 增加前置 BiometricPrompt（PasskeyAuth）。
+4. cred 对象属性最初 `writable:false`，Hanko 组件序列化器回写派生值 → 严格模式 TypeError，被组件静默吞掉回退上一步。改 writable:true。
+5. credential 对象缺 `getClientExtensionResults()`（Hanko schema 在顶层调用）→ 同样静默回退。已补。
+6. CBOR 负整数编码：`cNint(v)=head(1,-1-v)` 必须传**负值**；最初传 1/2/3 产出 0xFE/0xFD/0xFC 非法字节（major type 7），attestationObject CBOR 整体非法 → 后端 500。
+7. clientDataJSON 的 origin 双重引号（`"origin":""https://...""`），非法 JSON → 后端 500。
+
+### 已验证
+- 本地测试页 `tools/neo_passkey_test.html`（127.0.0.1，python http.server + adb reverse）：CREATE OK（instanceof=true、attestation 178B）、GET OK（DER 签名 71B、authData 37B）、UV 绑定密钥。
+- passkeys.io 链路：JS 拦截生效、原生密钥生成成功、attestation 成功送达后端 `webauthn_verify_attestation_response`。
+- 提交字节解码验证：rpIdHash == sha256("www.passkeys.io")、flags=0x13、signCount=0、AAGUID 零、credId/COSE(P-256, ES256) 正确、clientDataJSON 合法且 challenge/origin 匹配。
+
+### 未解决：Hanko 后端 500 technical_error
+attestation 字节正确但后端仍 500。排查方向（按优先级）：
+1. **抓组件实际发送的请求体**：确认序列化没有改写我们的字段。重新加 XHR/fetch 日志（见下方片段），重点看 `verify_attestation_response` 的 JSON body。
+2. **对比真实 Chrome 的注册包**：确认 Hanko 租户对 fmt "none" / AAGUID 零值的态度（是否强制 direct attestation、是否要求非零 AAGUID）。
+3. 若后端只接受非 none：需实现 packed 自证明（自签 X509）。Android 无现成证书签发 API，需 BouncyCastle 或手写 ASN.1/DER，工作量大。
+4. 排除租户问题：换其他 Hanko 租户或确认该 demo 后端可用性。
+
+### 调试片段（需要时重新加上）
+- XHR 请求体：包装 `XMLHttpRequest.prototype.send`，url 匹配 /verify_attestation/ 时 `console.log('NEODBGREQ '+url+' :: '+body)`。
+- att hex：`Fido2Ops.createCredential` 里 `Log.i("NEOPKDBG", attestation.joinToString(""){"%02x".format(it)})`。
+
+### 其他说明
+- `passkey.io`（单数）在公共 DNS 无 A/AAAA 记录（国内外解析器均无），真实测试站是 **www.passkeys.io**（Webflow + Hanko demo）。
+- GMS hook 路径（PasskeyHookManager / GeckoWebAuthnActivity / 设置开关）保留为 legacy 选项，与原生路径并存；无 GMS 设备（如 GrapheneOS）上原生路径是唯一选择。
+- 全屏拦截层（neo_fs_intercept.js）与本机制共用注入点；全屏链路已真机验证（拉伸/沉浸式/干净退出）。

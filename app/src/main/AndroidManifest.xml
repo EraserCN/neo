@@ -96,6 +96,16 @@
             android:label="版本特性" />
 
         <activity
+            android:name=".passkey.CreatePasskeyActivity"
+            android:exported="false"
+            android:label="@string/passkey_create_title" />
+
+        <activity
+            android:name=".passkey.GetPasskeyActivity"
+            android:exported="false"
+            android:label="@string/passkey_get_title" />
+
+        <activity
             android:name=".ui.GeckoWebAuthnActivity"
             android:excludeFromRecents="true"
             android:exported="false"

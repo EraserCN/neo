@@ -178,14 +178,10 @@ object GeckoPluginLoader {
     }
 
     fun injectPluginIfNeeded(baseContext: Context) {
-        var pref = getPreferredEngine(baseContext)
-        // 一次性迁移：旧版本因 checkSignatures 误判把偏好静默重置为 WEBVIEW，
-        // 但插件其实已安装且签名匹配 —— 恢复用户原本的 Gecko 偏好。
-        if (pref != EngineType.GECKO && isPluginInstalled(baseContext)) {
-            android.util.Log.i("NeoDiag", "migrating preferred engine WEBVIEW -> GECKO (plugin installed & signed)")
-            setPreferredEngine(baseContext, EngineType.GECKO)
-            pref = EngineType.GECKO
-        }
+        // 注意：这里不做「WEBVIEW 偏好自动迁移回 GECKO」的逻辑——
+        // 它会无条件覆盖用户显式选择的 WebView 引擎（切换永远无效）。
+        // 旧的签名误判问题已由 isPluginSignedLikeApp 的可靠比对解决。
+        val pref = getPreferredEngine(baseContext)
         if (pref != EngineType.GECKO) return
         if (!isPluginInstalled(baseContext)) {
             // 插件缺失/签名不符：本次会话回退 WebView，但保留用户偏好，

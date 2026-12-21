@@ -170,6 +170,7 @@ class BrowserTab(
                     if (!isHome) {
                         isSurfaceReadyForDisplay = true
                         if (isActiveTab) surfaceView.visibility = View.VISIBLE
+                        reassertActiveState()
                         callbacks.onTabPageCommitVisible(id, url)
                     }
                 }, 120L)
@@ -181,6 +182,7 @@ class BrowserTab(
             isSurfaceReadyForDisplay = true
             if (isActiveTab) surfaceView.visibility = View.VISIBLE
             currentUrl = url
+            reassertActiveState()
             surfaceView.postDelayed({ refreshThumbnail() }, 200L)
             callbacks.onTabPageFinished(id, url)
         }
@@ -481,8 +483,35 @@ class BrowserTab(
                 val session = v.javaClass.getMethod("getSession").invoke(v) ?: return
                 session.javaClass.getMethod("setActive", Boolean::class.javaPrimitiveType)
                     .invoke(session, !backgrounded)
+                // 同步焦点态：浏览上下文未 focused 时 Gecko 拒绝 requestFullscreen
+                // （"not in the currently focused tab"），切前台时必须置 focused
+                session.javaClass.getMethod("setFocused", Boolean::class.javaPrimitiveType)
+                    .invoke(session, !backgrounded)
             }
         }
+    }
+
+    /**
+     * 页面就绪后重发激活/焦点态：切标签时若页面尚未 load，GeckoView 的
+     * SetActive/SetFocused 消息会因内容进程未就绪被丢弃，导致 Gecko 的
+     * focused-tab 门控拒绝 requestFullscreen（"not in the currently focused tab"）。
+     * 加载完成后补发一次，保证活动标签的浏览上下文始终处于 focused。
+     */
+    fun reassertActiveState() {
+        if (isHibernated || !isActiveTab) return
+        val v = surfaceView
+        if (v is android.webkit.WebView) {
+            v.onResume()
+        } else {
+            runCatching {
+                val session = v.javaClass.getMethod("getSession").invoke(v) ?: return
+                session.javaClass.getMethod("setActive", Boolean::class.javaPrimitiveType)
+                    .invoke(session, true)
+                session.javaClass.getMethod("setFocused", Boolean::class.javaPrimitiveType)
+                    .invoke(session, true)
+            }
+        }
+        if (v.visibility != View.GONE) v.requestFocus()
     }
 
     @Volatile

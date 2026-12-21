@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Neo Player FS Test</title>
+<style>
+body{margin:0;background:#111;color:#eee;font-family:sans-serif}
+#fsbtn{display:block;margin:16px auto;padding:14px 32px;font-size:18px;background:#d33;color:#fff;border:0;border-radius:10px}
+.player{position:relative;width:92%;margin:16px auto;background:#000;aspect-ratio:16/9}
+.player video{width:100%;height:100%;object-fit:contain;display:block}
+.ctl{position:absolute;left:0;right:0;bottom:0;display:flex;gap:12px;align-items:center;padding:8px 12px;background:rgba(0,0,0,.55)}
+.ctl button{background:#000;border:1px solid #666;color:#fff;border-radius:6px;padding:4px 10px}
+/* 真实播放器常用 :fullscreen 伪类做全屏样式；伪造全屏不触发原生全屏，故它不会生效 */
+.player:fullscreen{position:fixed;inset:0;width:100vw;height:100vh;aspect-ratio:auto}
+.player:fullscreen video{width:100%;height:100%}
+#log{padding:12px;font-size:13px}
+</style>
+</head>
+<body>
+<button id="fsbtn" onclick="go()">PLAYER FULLSCREEN</button>
+<div class="player" id="player">
+<video id="v" playsinline src="sample.mp4"></video>
+<div class="ctl"><button onclick="v.play()">PLAY</button><button onclick="v.pause()">PAUSE</button><span id="t">0:00</span></div>
+</div>
+<div id="log">idle</div>
+<script>
+var v=document.getElementById('v'),player=document.getElementById('player');
+function log(s){document.getElementById('log').textContent=s}
+function fmt(s){s=Math.floor(s||0);return Math.floor(s/60)+':'+('0'+(s%60)).slice(-2)}
+v.addEventListener('timeupdate',function(){document.getElementById('t').textContent=fmt(v.currentTime)});
+function go(){player.requestFullscreen().then(function(){log('IN PLAYER FS')}).catch(function(e){log('ERR '+e)})}
+document.addEventListener('fullscreenchange',function(){if(!document.fullscreenElement)log('EXITED PLAYER FS')});
+</script>
+</body>
+</html>

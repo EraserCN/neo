@@ -224,6 +224,12 @@
     <string name="passkey_downloading">正在下载 Hook 模块...</string>
     <string name="passkey_download_failed_fmt">下载失败：%1$s</string>
     <string name="passkey_uninstall_failed">无法调起卸载界面</string>
+    <string name="passkey_create_title">保存通行密钥</string>
+    <string name="passkey_create_origin_fmt">为 %1$s 创建</string>
+    <string name="passkey_create_user_fmt">账号：%1$s</string>
+    <string name="passkey_save">保存</string>
+    <string name="passkey_get_title">选择通行密钥</string>
+    <string name="passkey_verify_title">验证身份以使用通行密钥</string>
     <string name="whitelist_title">深色模式网页白名单</string>
     <string name="whitelist_empty_message">暂未添加任何白名单域名。\n加入白名单的网站在深色模式下将保留原始网页配色。</string>
     <string name="whitelist_add_domain">添加域名</string>

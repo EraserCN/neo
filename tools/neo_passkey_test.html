@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Neo Passkey Bridge Test</title>
+</head>
+<body style="font-family:sans-serif;padding:16px">
+<h3 style="font-size:16px">Native passkey bridge test</h3>
+<button id="bcreate" style="padding:12px 24px;font-size:16px">CREATE</button>
+<button id="bget" style="padding:12px 24px;font-size:16px;margin-left:8px">GET</button>
+<pre id="log" style="white-space:pre-wrap;font-size:11px"></pre>
+<script>
+function log(s){document.getElementById('log').textContent+=s+"\n"}
+function b64u(buf){var a=new Uint8Array(buf),s='';for(var i=0;i<a.length;i++)s+=String.fromCharCode(a[i]);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
+function b64uToBuf(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';var b=atob(s),a=new Uint8Array(b.length);for(var i=0;i<b.length;i++)a[i]=b.charCodeAt(i);return a.buffer}
+var rpId=location.hostname;
+var lastId=null;
+document.getElementById('bcreate').onclick=function(){
+  log('-- create for '+rpId);
+  navigator.credentials.create({publicKey:{
+    challenge:crypto.getRandomValues(new Uint8Array(32)),
+    rp:{name:'Neo Passkey Test',id:rpId},
+    user:{name:'neo-test-user',displayName:'Neo Tester',id:crypto.getRandomValues(new Uint8Array(16))},
+    pubKeyCredParams:[{type:'public-key',alg:-7}],
+    authenticatorSelection:{authenticatorAttachment:'platform',userVerification:'required',residentKey:'required'},
+    timeout:60000,attestation:'none'
+  }}).then(function(cred){
+    log('CREATE OK id='+cred.id+' instanceof='+ (cred instanceof PublicKeyCredential));
+    log('attestation bytes='+(cred.response.attestationObject?cred.response.attestationObject.byteLength:0));
+    log('clientData='+new TextDecoder().decode(cred.response.clientDataJSON));
+    lastId=cred.id;
+  }).catch(function(e){log('CREATE ERR '+e+' | '+(e&&e.neoDetail||''))});
+};
+document.getElementById('bget').onclick=function(){
+  log('-- get for '+rpId);
+  navigator.credentials.get({publicKey:{
+    challenge:crypto.getRandomValues(new Uint8Array(32)),
+    rpId:rpId,
+    allowCredentials:lastId?[{type:'public-key',id:b64uToBuf(lastId)}]:[],
+    timeout:60000,userVerification:'required'
+  }}).then(function(cred){
+    log('GET OK id='+cred.id+' sigbytes='+cred.response.signature.byteLength+' authData='+cred.response.authenticatorData.byteLength);
+  }).catch(function(e){log('GET ERR '+e+' | '+(e&&e.neoDetail||''))});
+};
+</script>
+</body>
+</html>
