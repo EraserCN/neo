@@ -89,11 +89,10 @@ class BrowserTab(
     }
 
     val bridgeToken: String = UUID.randomUUID().toString()
-    // Persist the last document, never a provisional attachment navigation.
-    var sessionUrl: String = HOME_URL
-        private set
-    var currentUrl: String = HOME_URL
-        private set
+    private val location = TabLocation()
+    val sessionUrl: String get() = location.sessionUrl
+    val currentUrl: String get() = location.currentUrl
+    val isHome: Boolean get() = location.isHome
     var title: String =
         if (isIncognito) context.getString(R.string.incognito_new_tab_title) else context.getString(R.string.new_tab_title)
         private set
@@ -101,17 +100,15 @@ class BrowserTab(
         private set
     var favicon: Bitmap? = null
         private set
-    var isHome: Boolean = true
-        private set
     var isSurfaceReadyForDisplay: Boolean = false
         private set
     var lastThumbnail: Bitmap? = null
         private set
-    var canGoBack: Boolean = false
-        private set
+    // The engine may still have history behind the native home screen.
+    val canGoBack: Boolean get() = !isHome && !location.awaitingFirstDocument && surface.canGoBack()
     private var engineForward = false
     private var homePageUrl: String? = null
-    val canGoForward: Boolean get() = if (isHome) homePageUrl != null else engineForward
+    val canGoForward: Boolean get() = if (isHome) homePageUrl != null else !location.awaitingFirstDocument && engineForward
     private var restoringDocument = false
     var isDesktopUaOverride: Boolean? = null
     var themeColor: Int = 0
@@ -148,19 +145,19 @@ class BrowserTab(
         }
 
         override fun onUrlChanged(url: String) {
+            if (isHome || isDestroyed || isHibernated) return
             if (url == HOME_URL) {
                 goHome()
                 return
             }
-            isHome = false
-            currentUrl = url
-            if (surface is GeckoExtensionTab) sessionUrl = url
+            if (surface is GeckoExtensionTab) location.commit(url) else location.started(url)
             callbacks.onTabUrlChanged(id, url)
         }
 
         override fun onProgressChanged(progress: Int) {
-            this@BrowserTab.progress = progress
-            callbacks.onTabProgressChanged(id, progress)
+            val value = if (location.awaitingFirstDocument) progress.coerceIn(1, 99) else progress
+            this@BrowserTab.progress = value
+            callbacks.onTabProgressChanged(id, value)
         }
 
         override fun onFaviconChanged(icon: Bitmap?) {
@@ -169,20 +166,21 @@ class BrowserTab(
         }
 
         override fun onPageStarted(url: String) {
+            // A cancelled first request can still deliver queued engine callbacks.
+            if (isHome || isDestroyed || isHibernated) return
             // A new document may never report a title. Drop the previous document's label.
-            if (isHome || sessionUrl != url) title = ""
-            isHome = false
-            currentUrl = url
+            if (sessionUrl != url) title = ""
+            location.started(url)
             themeColor = 0
             callbacks.onThemeColorChanged(id, 0)
             callbacks.onTabPageStarted(id, url)
         }
 
         override fun onPageCommitVisible(url: String) {
-            if (!isHome) {
-                if (url == currentUrl) sessionUrl = url
+            if (!isHome && url == currentUrl) {
+                location.commit(url)
                 surfaceView.postDelayed({
-                    if (!isHome) {
+                    if (!isHome && !location.awaitingFirstDocument && !isDestroyed && !isHibernated) {
                         isSurfaceReadyForDisplay = true
                         if (isActiveTab) surfaceView.visibility = View.VISIBLE
                         reassertActiveState()
@@ -193,11 +191,11 @@ class BrowserTab(
         }
 
         override fun onPageFinished(url: String) {
-            sessionUrl = url
-            isHome = false
+            if (isHome || isDestroyed || isHibernated) return
+            location.commit(url)
+            progress = 100
             isSurfaceReadyForDisplay = true
             if (isActiveTab) surfaceView.visibility = View.VISIBLE
-            currentUrl = url
             reassertActiveState()
             surfaceView.postDelayed({ refreshThumbnail() }, 200L)
             val restored = restoringDocument
@@ -274,6 +272,10 @@ class BrowserTab(
         }
 
         override fun onPageLoadError(url: String, description: String) {
+            // Gecko has no error document to reveal when the first load fails.
+            if (surface is GeckoExtensionTab && location.awaitingFirstDocument) {
+                showHome(keepSavedPage = restoringDocument)
+            }
             restoringDocument = false
             callbacks.onTabLoadError(id, url, description)
         }
@@ -288,7 +290,6 @@ class BrowserTab(
         }
 
         override fun onHistoryStateChanged(canGoBack: Boolean, canGoForward: Boolean) {
-            this@BrowserTab.canGoBack = canGoBack
             engineForward = canGoForward
             callbacks.onTabNavigationChanged(id)
         }
@@ -352,11 +353,16 @@ class BrowserTab(
     }
 
     private fun restoreAfterAttachment(url: String) {
+        // Redirects can hand off a different URL before the first document exists.
+        if (location.awaitingFirstDocument) {
+            goHome()
+            return
+        }
         if (currentUrl != url || sessionUrl == url) return
         if (sessionUrl == HOME_URL) {
             goHome()
         } else {
-            currentUrl = sessionUrl
+            location.commit(sessionUrl)
             isSurfaceReadyForDisplay = true
             if (isActiveTab) surfaceView.visibility = View.VISIBLE
             callbacks.onTabUrlChanged(id, currentUrl)
@@ -364,7 +370,7 @@ class BrowserTab(
     }
 
     fun loadUrl(url: String, restoring: Boolean = false) {
-        if (url == HOME_URL) {
+        if (url == HOME_URL || url.isBlank() || url == "about:blank") {
             goHome()
             return
         }
@@ -375,49 +381,43 @@ class BrowserTab(
         if (homePageUrl != null && isActiveTab) setBackgrounded(false)
         homePageUrl = null
         restoringDocument = restoring
-        if (restoring) sessionUrl = url
         // A Gecko load may hand off an attachment instead of committing a document.
-        // Keep the original page visible until onLocationChange confirms navigation.
-        if (surface is GeckoExtensionTab) {
-            surface.loadUrl(url)
-            return
-        }
-        val wasHomeOrDifferent = isHome || currentUrl != url
-        isHome = false
-        currentUrl = url
-        if (wasHomeOrDifferent) {
+        // Keep an existing page visible, but leave the native home screen immediately.
+        val gecko = surface is GeckoExtensionTab
+        val different = currentUrl != url
+        location.request(url, restoring, keepVisibleDocument = gecko)
+        if (location.awaitingFirstDocument || (!gecko && different)) {
             title = ""
+            progress = 1
             isSurfaceReadyForDisplay = false
             surfaceView.visibility = View.INVISIBLE
-        } else {
-            isSurfaceReadyForDisplay = true
-            surfaceView.visibility = View.VISIBLE
         }
         surface.loadUrl(url)
     }
 
-    fun goHome() {
+    fun goHome() = showHome(keepSavedPage = false)
+
+    private fun showHome(keepSavedPage: Boolean) {
         // Home covers a live page. Keep its DOM and scroll position intact for Forward.
-        if (!isHome) homePageUrl = surface.getUrl()?.takeUnless { it.isBlank() || it == "about:blank" || it == HOME_URL }
-        sessionUrl = HOME_URL
+        if (!isHome && !location.awaitingFirstDocument) {
+            homePageUrl = surface.getUrl()?.takeUnless { it.isBlank() || it == "about:blank" || it == HOME_URL }
+        }
+        location.home(keepSavedPage)
         restoringDocument = false
-        isHome = true
         isSurfaceReadyForDisplay = false
         surfaceView.visibility = View.GONE
         surface.stopLoading()
         if (homePageUrl != null) setBackgrounded(true)
-        currentUrl = HOME_URL
         title =
             if (isIncognito) context.getString(R.string.incognito_home_title) else context.getString(R.string.tab_fallback_home)
         progress = 100
-        canGoBack = false
         engineForward = surface.canGoForward()
         callbacks.onTabUrlChanged(id, HOME_URL)
         callbacks.onTabTitleChanged(id, title)
     }
 
     fun goBack(): Boolean {
-        if (!isHome && surface.canGoBack()) {
+        if (canGoBack) {
             surface.goBack()
             return true
         }
@@ -432,19 +432,16 @@ class BrowserTab(
         if (isHome) {
             val rawUrl = homePageUrl ?: return false
             homePageUrl = null
-            isHome = false
+            location.commit(rawUrl)
             isSurfaceReadyForDisplay = true
             if (isActiveTab) setBackgrounded(false)
-            canGoBack = surface.canGoBack()
             engineForward = surface.canGoForward()
-            currentUrl = rawUrl
-            sessionUrl = rawUrl
             title = surface.getTitle()?.takeIf { it.isNotBlank() } ?: currentUrl
             callbacks.onTabUrlChanged(id, currentUrl)
             callbacks.onTabTitleChanged(id, title)
             return true
         }
-        if (surface.canGoForward()) {
+        if (!location.awaitingFirstDocument && surface.canGoForward()) {
             surface.goForward()
             return true
         }
@@ -458,6 +455,10 @@ class BrowserTab(
     }
 
     fun stopLoading() {
+        if (location.awaitingFirstDocument) {
+            goHome()
+            return
+        }
         surface.stopLoading()
         progress = 100
         callbacks.onTabProgressChanged(id, progress)
@@ -645,7 +646,7 @@ class BrowserTab(
      * 在存储空间可用（>32MB）时将页面状态持久化到 cacheDir，并同步释放内存缩略图。
      */
     fun hibernate(): Boolean {
-        if (isHibernated || isHome || currentUrl.isBlank()) return false
+        if (isHibernated || isHome || location.awaitingFirstDocument || currentUrl.isBlank()) return false
         pendingRestoreUrl = currentUrl
         val cacheFile = tabCacheFile()
         if (!isIncognito && context.cacheDir.usableSpace > 32L * 1024 * 1024) {
@@ -719,7 +720,6 @@ class BrowserTab(
                                 val bundle = android.os.Bundle.CREATOR.createFromParcel(parcel)
                                 if (wv.restoreState(bundle) != null) {
                                     restoredFromDisk = true
-                                    isHome = false
                                     isSurfaceReadyForDisplay = true
                                 }
                             } finally {

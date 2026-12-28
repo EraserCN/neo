@@ -1650,7 +1650,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         val tab = currentTab() ?: return
         setBottomBarVisible(true)
         when {
-            !tab.isHome && tab.surface.canGoBack() -> tab.goBack()
+            tab.canGoBack -> tab.goBack()
             tabNavigation.openerOf(tab.id) != null -> closeTab(tab.id)
             !tab.isHome -> tab.goHome()
             tabs.size > 1 -> closeTab(tab.id)
@@ -1985,6 +1985,10 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         tabs.add(tab)
         tabNavigation.open(tab.id, incognito, openerId)
 
+        // switchToTab binds the toolbar and home overlay synchronously. Give it the
+        // actual destination even when the engine is still waiting for a response.
+        tab.loadUrl(url, restoring)
+
         // Fenix 式：新建标签不立即挂视图，由 switchToTab 的 ensureSurfaceAttached
         // 按需挂载（活动标签挂载，后台标签保持 detach）。
         if (switchTo || activeTabIndex < 0) {
@@ -1992,13 +1996,6 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         } else {
             updateTabBadge()
         }
-
-        if (url != BrowserTab.HOME_URL) {
-            tab.loadUrl(url, restoring)
-        } else {
-            tab.goHome()
-        }
-        syncUiToActiveTab()
         return tab
     }
 
@@ -2077,7 +2074,10 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     }
 
     private fun loadInActiveTab(url: String) {
-        val tab = currentTab() ?: openNewTab(url, incognito = false, switchTo = true)
+        val tab = currentTab() ?: run {
+            openNewTab(url, incognito = false, switchTo = true)
+            return
+        }
         resetAmoBanner()
         // Auto-apply Firefox Android UA on addons.mozilla.org so AMO enables extension download
         if (url.contains("addons.mozilla.org", ignoreCase = true)) {
@@ -4155,6 +4155,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     override fun updateTabUrl(tabId: Int, url: String) {
         tabs.firstOrNull { it.id == tabId }?.loadUrl(url)
+        if (currentTab()?.id == tabId) syncUiToActiveTab()
     }
 
     override fun activateTab(tabId: Int) {

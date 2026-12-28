@@ -26,8 +26,16 @@ class ChangelogActivity : AppCompatActivity() {
 
     private val releaseHistory = listOf(
         ReleaseNote(
-            version = "v1.0.18",
+            version = "v1.0.19",
             tag = "当前版本",
+            items = listOf(
+                "修复打开链接时短暂闪回主页的问题。新标签会立即显示目标地址和加载进度",
+                "从网页打开新标签后，加载中按返回可直接回到来源页。尚未打开的链接不会替换上次保存的网页"
+            )
+        ),
+        ReleaseNote(
+            version = "v1.0.18",
+            tag = "阅读模式与标签管理",
             items = listOf(
                 "新增本地阅读模式。可从菜单或长文提示进入，支持调整主题、字体、字号、行距和正文宽度。关闭 AI 后仍可使用",
                 "调整顶部和底部地址栏。标签预览优先显示标题，无标题时显示域名。可在菜单中查看标签页历史，有前进页面时长按“前进”即可查看",
