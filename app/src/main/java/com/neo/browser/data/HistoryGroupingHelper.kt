@@ -7,10 +7,10 @@ import java.util.Locale
 
 enum class HistoryPeriodFilter(val label: String, val englishLabel: String) {
     ALL("全部", "All"),
-    LAST_HOUR("1小时内", "Last Hour"),
+    LAST_HOUR("近 1 小时", "Last Hour"),
     TODAY("今天", "Today"),
     YESTERDAY("昨天", "Yesterday"),
-    LAST_7_DAYS("近7天", "Last 7 Days"),
+    LAST_7_DAYS("近 7 天", "Last 7 Days"),
     EARLIER("更早", "Earlier");
 
     fun displayLabel(isEnglish: Boolean): String = if (isEnglish) englishLabel else label
@@ -23,25 +23,26 @@ data class HistorySectionGroup(
 
 object HistoryGroupingHelper {
 
-    fun matchesKeywords(title: String, url: String, rawQuery: String): Boolean {
-        val trimmed = rawQuery.trim()
-        if (trimmed.isEmpty()) return true
-        val tokens = trimmed.split(Regex("\\s+")).filter { it.isNotEmpty() }
-        if (tokens.isEmpty()) return true
-        return tokens.all { token ->
-            title.contains(token, ignoreCase = true) || url.contains(token, ignoreCase = true)
-        }
+    private val whitespace = Regex("\\s+")
+
+    fun matchesKeywords(title: String, url: String, rawQuery: String): Boolean =
+        matchesKeywords(title, url, rawQuery.trim().split(whitespace))
+
+    private fun matchesKeywords(title: String, url: String, tokens: List<String>) = tokens.all { token ->
+        title.contains(token, ignoreCase = true) || url.contains(token, ignoreCase = true)
     }
 
     fun matchesPeriod(visitedAt: Long, filter: HistoryPeriodFilter, nowMs: Long = System.currentTimeMillis()): Boolean {
-        if (filter == HistoryPeriodFilter.ALL) return true
-        val bounds = computeDayBounds(nowMs)
+        return matchesPeriod(visitedAt, filter, nowMs, computeDayBounds(nowMs))
+    }
+
+    private fun matchesPeriod(visitedAt: Long, filter: HistoryPeriodFilter, nowMs: Long, bounds: DayBounds): Boolean {
         return when (filter) {
             HistoryPeriodFilter.ALL -> true
-            HistoryPeriodFilter.LAST_HOUR -> (nowMs - visitedAt) in Long.MIN_VALUE until (60L * 60L * 1000L)
-            HistoryPeriodFilter.TODAY -> visitedAt >= bounds.startOfToday
+            HistoryPeriodFilter.LAST_HOUR -> visitedAt in (nowMs - 60L * 60L * 1000L)..nowMs
+            HistoryPeriodFilter.TODAY -> visitedAt in bounds.startOfToday..nowMs
             HistoryPeriodFilter.YESTERDAY -> visitedAt >= bounds.startOfYesterday && visitedAt < bounds.startOfToday
-            HistoryPeriodFilter.LAST_7_DAYS -> visitedAt >= bounds.startOf7Days && visitedAt < bounds.startOfYesterday
+            HistoryPeriodFilter.LAST_7_DAYS -> visitedAt in bounds.startOf7Days..nowMs
             HistoryPeriodFilter.EARLIER -> visitedAt < bounds.startOf7Days
         }
     }
@@ -81,20 +82,29 @@ object HistoryGroupingHelper {
         rawQuery: String,
         periodFilter: HistoryPeriodFilter,
         nowMs: Long = System.currentTimeMillis(),
-        isEnglish: Boolean = false
+        isEnglish: Boolean = false,
+        calendarDates: Boolean = false
     ): List<HistorySectionGroup> {
+        val bounds = computeDayBounds(nowMs)
+        val tokens = rawQuery.trim().split(whitespace)
         val filtered = history
             .asSequence()
-            .filter { matchesPeriod(it.visitedAt, periodFilter, nowMs) }
-            .filter { matchesKeywords(it.title, it.url, rawQuery) }
+            .filter { matchesPeriod(it.visitedAt, periodFilter, nowMs, bounds) }
+            .filter { matchesKeywords(it.title, it.url, tokens) }
             .sortedByDescending { it.visitedAt }
             .toList()
 
         if (filtered.isEmpty()) return emptyList()
 
         val grouped = LinkedHashMap<String, MutableList<HistoryItem>>()
+        val date = SimpleDateFormat(if (isEnglish) "MMM d, yyyy" else "yyyy年M月d日", if (isEnglish) Locale.ENGLISH else Locale.CHINA)
         for (item in filtered) {
-            val section = classifySection(item.visitedAt, nowMs, isEnglish)
+            val section = when {
+                !calendarDates -> classifySection(item.visitedAt, nowMs, isEnglish)
+                item.visitedAt in bounds.startOfToday..nowMs -> if (isEnglish) "Today" else "今天"
+                item.visitedAt in bounds.startOfYesterday until bounds.startOfToday -> if (isEnglish) "Yesterday" else "昨天"
+                else -> date.format(Date(item.visitedAt))
+            }
             grouped.getOrPut(section) { mutableListOf() }.add(item)
         }
         return grouped.entries.map { (title, list) -> HistorySectionGroup(title, list) }

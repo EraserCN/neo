@@ -1,0 +1,14 @@
+<resources>
+    <string name="toolbar_tabs">标签页</string>
+    <string name="toolbar_menu">菜单</string>
+    <string name="toolbar_move_up">将地址栏移到顶部</string>
+    <string name="toolbar_move_down">将地址栏移到底部</string>
+    <string name="toolbar_open_address">编辑地址，%1$s</string>
+    <string name="toolbar_close_tab">关闭标签页</string>
+    <string name="toolbar_close_all_confirm">关闭全部 %1$d 个标签页？</string>
+    <string name="toolbar_close_all_message">无痕页面关闭后无法恢复。</string>
+    <string name="toolbar_visit">访问</string>
+    <string name="toolbar_search">搜索</string>
+    <string name="toolbar_restore_page">前进到上一张网页</string>
+    <string name="toolbar_search_with">用%1$s搜索“%2$s”</string>
+</resources>

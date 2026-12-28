@@ -8,13 +8,22 @@ import com.neo.browser.data.BrowserRepository
 import com.neo.browser.data.FaviconManager
 import com.neo.browser.download.DownloadEngine
 import com.neo.browser.download.DownloadRepository
+import com.neo.browser.download.DownloadStatus
+import com.neo.browser.download.ManagedDownloads
+import com.neo.browser.download.stageStreamDownload
 import com.neo.browser.engine.EngineType
 import com.neo.browser.engine.GeckoEngineRuntime
 import com.neo.browser.engine.GeckoPluginLoader
 import com.neo.browser.extensions.ExtensionManager
 import com.neo.browser.ui.AboutActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class NeoApp : Application() {
+    private var foregroundActivity: Activity? = null
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     lateinit var browserRepository: BrowserRepository
         private set
     lateinit var downloadRepository: DownloadRepository
@@ -55,15 +64,16 @@ class NeoApp : Application() {
         registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
             override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
             override fun onActivityStarted(activity: Activity) = Unit
-            override fun onActivityResumed(activity: Activity) = Unit
-            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityResumed(activity: Activity) { foregroundActivity = activity }
+            override fun onActivityPaused(activity: Activity) {
+                if (foregroundActivity === activity) foregroundActivity = null
+            }
             override fun onActivityStopped(activity: Activity) = Unit
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
             override fun onActivityDestroyed(activity: Activity) = Unit
         })
         downloadRepository = DownloadRepository(this)
         downloadEngine = DownloadEngine(this, downloadRepository, browserRepository)
-        extensionManager = ExtensionManager(this)
         faviconManager = FaviconManager(this)
         com.neo.browser.browser.BrowserTab.clearAllStaleCache(this)
 
@@ -97,6 +107,48 @@ class NeoApp : Application() {
             } else {
                 android.util.Log.w("NeoDiag", "NeoApp loadGeckoRuntime returned null")
                 GeckoPluginLoader.setPreferredEngine(this, EngineType.WEBVIEW)
+            }
+        }
+        // Only one engine owns extension backgrounds. Decide after Gecko initialization/fallback.
+        extensionManager = ExtensionManager(this, webViewEnabled = geckoRuntime == null)
+        observeManagedDownloads()
+    }
+
+    /** User-confirmed saves outlive the Activity that displayed the prompt. */
+    internal fun savePageFile(body: java.io.InputStream, size: Long, name: String, mime: String) {
+        appScope.launch(Dispatchers.IO) {
+            try {
+                val file = stageStreamDownload(cacheDir, body, size)
+                try {
+                    downloadEngine.enqueueLocalFile(file, name, mime)
+                } catch (error: Exception) {
+                    file.delete()
+                    throw error
+                }
+            } catch (error: Exception) {
+                android.util.Log.w("NeoDownload", "Cannot save page file", error)
+                launch(Dispatchers.Main) {
+                    android.widget.Toast.makeText(this@NeoApp, "网页文件保存失败，请重新生成", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun observeManagedDownloads() {
+        appScope.launch {
+            // Never replay an installer on process restart or activity recreation.
+            var previous = downloadEngine.tasks.value.associate { it.id to it.status }
+            downloadEngine.tasks.collect { tasks ->
+                val activity = foregroundActivity?.takeUnless { it.isFinishing || it.isDestroyed }
+                if (activity != null) {
+                    for (task in tasks) {
+                        if (task.managed == null || previous[task.id] == task.status) continue
+                        if (task.status == DownloadStatus.COMPLETED || task.status == DownloadStatus.FAILED) {
+                            ManagedDownloads.onFinished(activity, task)
+                        }
+                    }
+                }
+                previous = tasks.associate { it.id to it.status }
             }
         }
     }

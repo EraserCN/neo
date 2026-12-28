@@ -18,18 +18,24 @@ import com.neo.browser.NeoApp
 import com.neo.browser.R
 import com.neo.browser.databinding.ActivityExtensionsBinding
 import com.neo.browser.databinding.ItemExtensionBinding
+import com.neo.browser.engine.GeckoEngineRuntime
+import com.neo.browser.engine.GeckoExtensionActions
+import com.neo.browser.engine.GeckoExtensionInfo
 import com.neo.browser.extensions.ExtensionSource
 import com.neo.browser.extensions.InstalledExtension
-import kotlinx.coroutines.Dispatchers
+import com.neo.browser.extensions.XpiInstaller
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.File
 
 class ExtensionsActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityExtensionsBinding
     private val adapter = ExtAdapter()
+    private var geckoAdapter: GeckoAdapter? = null
+    private var stopObserving: (() -> Unit)? = null
+    private var refreshVersion = 0
+    private var started = false
 
     private val pickXpiLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -38,39 +44,13 @@ class ExtensionsActivity : AppCompatActivity() {
         val app = application as NeoApp
         lifecycleScope.launch {
             try {
-                val gecko = app.geckoRuntime
-                if (gecko != null) {
-                    // Gecko 引擎：安装到 GeckoView 原生扩展控制器
-                    val tmpFile = withContext(Dispatchers.IO) {
-                        val out = File(cacheDir, "xpi_${System.currentTimeMillis()}.xpi")
-                        contentResolver.openInputStream(uri)?.use { input ->
-                            out.outputStream().use { output -> input.copyTo(output) }
-                        } ?: throw IllegalStateException("无法读取所选文件")
-                        out
-                    }
-                    gecko.installXpiFile(tmpFile) { ok, msg ->
-                        tmpFile.delete()
-                        runOnUiThread {
-                            Toast.makeText(
-                                this@ExtensionsActivity,
-                                if (ok) "已安装 Firefox 扩展 (Gecko): ${msg ?: ""}" else "安装失败: ${msg ?: "未知错误"}",
-                                Toast.LENGTH_LONG
-                            ).show()
-                        }
-                    }
-                } else {
-                    val ext = withContext(Dispatchers.IO) {
-                        contentResolver.openInputStream(uri)?.use { stream ->
-                            app.extensionManager.installXpiStream(stream, ExtensionSource.LOCAL_XPI, uri.toString())
-                        } ?: throw IllegalStateException("无法读取所选文件")
-                    }
-                    Toast.makeText(
-                        this@ExtensionsActivity,
-                        "已安装 Firefox 扩展: ${ext.name} v${ext.version}",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
+                val name = XpiInstaller.install(app, uri)
+                refreshGecko()
+                Toast.makeText(this@ExtensionsActivity, "已安装 Firefox 扩展 $name", Toast.LENGTH_LONG).show()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                if (isFinishing || isDestroyed) return@launch
                 MaterialAlertDialogBuilder(this@ExtensionsActivity)
                     .setTitle("插件安装失败")
                     .setMessage(e.message ?: "请确认所选文件是有效的 Firefox .xpi 扩展包")
@@ -90,7 +70,9 @@ class ExtensionsActivity : AppCompatActivity() {
 
         binding.toolbar.setNavigationOnClickListener { finish() }
         binding.rvExtensions.layoutManager = LinearLayoutManager(this)
-        binding.rvExtensions.adapter = adapter
+        val app = application as NeoApp
+        geckoAdapter = app.geckoRuntime?.let { GeckoAdapter(it) }
+        binding.rvExtensions.adapter = geckoAdapter ?: adapter
 
         binding.btnImportXpi.setOnClickListener {
             pickXpiLauncher.launch(arrayOf("*/*"))
@@ -104,17 +86,115 @@ class ExtensionsActivity : AppCompatActivity() {
             finish()
         }
 
-        val app = application as NeoApp
-        val manager = app.extensionManager
         lifecycleScope.launch {
             app.browserRepository.settings.collectLatest { s ->
                 MatrixThemeManager.applySubActivityTheme(binding.root, s.matrixThemeEnabled, binding.toolbar)
             }
         }
+        if (geckoAdapter != null) return
         lifecycleScope.launch {
-            manager.extensions.collectLatest { list ->
+            app.extensionManager.extensions.collectLatest { list ->
                 adapter.submit(list)
                 binding.tvEmptyExtensions.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        started = true
+        val runtime = (application as NeoApp).geckoRuntime
+        stopObserving = (runtime as? GeckoExtensionActions)?.observeExtensionChanges(::refreshGecko)
+        refreshGecko()
+    }
+
+    override fun onStop() {
+        started = false
+        stopObserving?.invoke()
+        stopObserving = null
+        super.onStop()
+    }
+
+    private fun refreshGecko() {
+        if (!started) return
+        val native = geckoAdapter ?: return
+        val version = ++refreshVersion
+        native.runtime.listExtensions { list ->
+            if (started && version == refreshVersion && !isFinishing && !isDestroyed) {
+                native.submit(list)
+                binding.tvEmptyExtensions.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+            }
+        }
+    }
+
+    private inner class GeckoAdapter(val runtime: GeckoEngineRuntime) : RecyclerView.Adapter<GeckoAdapter.VH>() {
+        private val pending = mutableSetOf<String>()
+        private var items = emptyList<GeckoExtensionInfo>()
+
+        inner class VH(val b: ItemExtensionBinding) : RecyclerView.ViewHolder(b.root)
+
+        fun submit(list: List<GeckoExtensionInfo>) {
+            items = list
+            notifyDataSetChanged()
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
+            VH(ItemExtensionBinding.inflate(LayoutInflater.from(parent.context), parent, false))
+
+        override fun getItemCount() = items.size
+
+        private fun change(ext: GeckoExtensionInfo, enabled: Boolean?) {
+            if (!pending.add(ext.id)) return
+            notifyDataSetChanged()
+            val done: (Boolean) -> Unit = { ok ->
+                pending.remove(ext.id)
+                if (started && !isFinishing && !isDestroyed) {
+                    if (!ok) Toast.makeText(this@ExtensionsActivity, "扩展操作失败，请重试", Toast.LENGTH_SHORT).show()
+                    refreshGecko()
+                }
+            }
+            if (enabled == null) runtime.uninstallExtension(ext.id, done)
+            else runtime.setExtensionEnabled(ext.id, enabled, done)
+        }
+
+        override fun onBindViewHolder(holder: VH, position: Int) {
+            val ext = items[position]
+            val available = ext.id !in pending
+            val actions = runtime as? GeckoExtensionActions
+            with(holder.b) {
+                tvExtName.text = ext.name
+                tvExtMeta.text = "v${ext.version} · GeckoView"
+                tvExtDesc.text = if (actions == null) "请更新 Gecko 内核插件以使用扩展操作" else ext.id
+                btnExtLogs.visibility = View.GONE
+                switchExtEnabled.setOnCheckedChangeListener(null)
+                switchExtEnabled.isChecked = ext.enabled
+                switchExtEnabled.isEnabled = available
+                switchExtEnabled.contentDescription = ext.name
+                switchExtEnabled.setOnCheckedChangeListener { _, checked -> change(ext, checked) }
+
+                btnExtPopup.visibility = if (actions != null && ext.hasAction) View.VISIBLE else View.GONE
+                btnExtPopup.isEnabled = available && ext.enabled
+                btnExtPopup.text = "运行扩展"
+                btnExtPopup.setOnClickListener {
+                    if (actions?.showExtensionAction(this@ExtensionsActivity, ext.id) != true) {
+                        Toast.makeText(this@ExtensionsActivity, "当前标签页无法运行此扩展", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                btnExtOptions.visibility = if (!ext.optionsUrl.isNullOrBlank()) View.VISIBLE else View.GONE
+                btnExtOptions.isEnabled = available && ext.enabled
+                btnExtOptions.setOnClickListener {
+                    setResult(RESULT_OK, Intent().putExtra("open_url", ext.optionsUrl))
+                    finish()
+                }
+                btnExtUninstall.isEnabled = available
+                btnExtUninstall.setOnClickListener {
+                    MaterialAlertDialogBuilder(this@ExtensionsActivity)
+                        .setTitle("卸载扩展")
+                        .setMessage("确定卸载「${ext.name}」吗？")
+                        .setPositiveButton("卸载") { _, _ -> change(ext, null) }
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .show()
+                }
             }
         }
     }

@@ -1,14 +1,19 @@
 package com.neo.browser.gecko
 
+import android.app.Activity
+import android.app.Application
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
+import android.util.Log
 import com.neo.browser.engine.EngineTabCallbacks
 import com.neo.browser.engine.EngineTabSurface
 import com.neo.browser.engine.GeckoEngineRuntime
+import com.neo.browser.engine.GeckoExtensionActions
 import com.neo.browser.engine.GeckoExtensionInfo
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.GeckoResult
@@ -18,17 +23,22 @@ import org.mozilla.geckoview.StorageController
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebExtensionController
 import java.io.File
-import android.util.Log
+import java.security.MessageDigest
 
-class GeckoEngineRuntimeImpl : GeckoEngineRuntime {
+class GeckoEngineRuntimeImpl : GeckoEngineRuntime, GeckoExtensionActions {
 
     companion object {
         private const val TAG = "GeckoExt"
+        private const val ADGUARD_ID = "adguardadblocker@adguard.com"
+        private const val BUNDLED_PREFS = "gecko_bundled_extensions"
+        private const val INSTALLED_XPIS = "gecko_installed_xpis"
     }
 
     private var runtime: GeckoRuntime? = null
     private var appCtx: Context? = null
-    private val activeExtensions = LinkedHashMap<String, WebExtension>()
+    private lateinit var extensions: GeckoExtensionHost
+    private lateinit var extensionStartup: GeckoExtensionStartup
+    private lateinit var readerExtension: GeckoResult<WebExtension>
 
     /**
      * GeckoResult 依赖创建线程的 Looper 派发回调，在无线程 Looper 的后台线程
@@ -47,6 +57,8 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime {
             .build()
         val rt = GeckoRuntime.create(appContext, settings)
         runtime = rt
+        extensionStartup = GeckoExtensionStartup(rt.webExtensionController, mainHandler)
+        extensions = GeckoExtensionHost(rt, appContext.applicationContext as Application)
         // GeckoView WebAuthn / passkey: GMS hands back a PendingIntent that must
         // be launched for result; without an ActivityDelegate GeckoRuntime throws
         // "No delegate attached" and the credential UI never shows. The transparent
@@ -108,13 +120,28 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime {
             }
         })
 
+        // Register the content script before releasing the first page on cold start.
+        // GeckoExtensionStartup's existing timeout still bounds the navigation wait.
+        readerExtension = rt.webExtensionController.ensureBuiltIn(
+            "resource://android/assets/reader/", GeckoArticleReader.ID
+        )
+        fun startNavigation(installed: List<WebExtension>) {
+            readerExtension.accept({
+                extensionStartup.onListed(installed)
+            }, { error ->
+                Log.w(TAG, "Reader extension unavailable", error)
+                extensionStartup.onListed(installed)
+            })
+        }
+
         // Refresh installed WebExtensions list and auto-install embedded AdGuard
         rt.webExtensionController.list().accept({ exts ->
-            activeExtensions.clear()
-            exts?.forEach { ext ->
-                activeExtensions[ext.id] = ext
-            }
-            if (exts.orEmpty().none { it.id.contains("adguard", ignoreCase = true) }) {
+            val installed = exts.orEmpty().filterNot { it.isBuiltIn }
+            startNavigation(installed)
+            extensions.reconcile(installed)
+            val removed = appContext.getSharedPreferences(BUNDLED_PREFS, Context.MODE_PRIVATE)
+                .getBoolean(ADGUARD_ID, false)
+            if (!removed && extensions[ADGUARD_ID] == null) {
                 Thread {
                     try {
                         val cacheXpi = File(appContext.cacheDir, "adguard-adblocker.xpi")
@@ -133,7 +160,10 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime {
                     }
                 }.start()
             }
-        }, { })
+        }, { error ->
+            Log.w(TAG, "Unable to list extensions at startup", error)
+            startNavigation(emptyList())
+        })
     }
 
     /**
@@ -192,7 +222,7 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime {
         callbacks: EngineTabCallbacks
     ): EngineTabSurface {
         val rt = runtime ?: throw IllegalStateException("GeckoRuntime not initialized")
-        return GeckoTabSurface(activityContext, rt, isIncognito, callbacks)
+        return GeckoTabSurface(activityContext, rt, isIncognito, callbacks, extensions, extensionStartup, readerExtension)
     }
 
     override fun clearCache(context: Context) {
@@ -203,33 +233,76 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime {
         runtime?.storageController?.clearData(StorageController.ClearFlags.SITE_DATA)
     }
 
+    private fun <T> xpiIo(block: () -> T): GeckoResult<T> {
+        val result = GeckoResult<T>(mainHandler)
+        runCatching {
+            Thread {
+                runCatching(block).fold(result::complete, result::completeExceptionally)
+            }.start()
+        }.onFailure(result::completeExceptionally)
+        return result
+    }
+
+    private fun fingerprint(xpiFile: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        xpiFile.inputStream().use { input ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+        }
+        return Base64.encodeToString(digest.digest(), Base64.NO_WRAP)
+    }
+
     override fun installXpiFile(xpiFile: File, callback: (Boolean, String?) -> Unit) {
-        val rt = runtime ?: run {
+        val rt = runtime
+        val ctx = appCtx
+        if (rt == null || ctx == null) {
             callback(false, "GeckoRuntime 未初始化")
             return
         }
-        val ctx = appCtx
-        Thread {
-            val cacheDir = ctx?.cacheDir ?: xpiFile.parentFile
-            val patched = if (cacheDir != null) XpiPatcher.patchIfNeeded(xpiFile, cacheDir) else xpiFile
-            Handler(Looper.getMainLooper()).post {
-                val uri = Uri.fromFile(patched).toString()
-                Log.i(TAG, "installXpiFile: $uri")
-                rt.webExtensionController.install(uri).accept({ ext ->
-                    if (ext != null) {
-                        activeExtensions[ext.id] = ext
-                        Log.i(TAG, "installXpiFile OK: ${ext.id} ${ext.metaData.name}")
-                        callback(true, ext.metaData.name ?: ext.id)
-                    } else {
-                        Log.w(TAG, "installXpiFile: null extension")
-                        callback(false, "扩展安装返回空")
+        mainHandler.post {
+            // 重装会在已打开的网页再次注入内容脚本。以原始包为准，同版本也可能有不同内容。
+            xpiIo {
+                val prefs = ctx.getSharedPreferences(INSTALLED_XPIS, Context.MODE_PRIVATE)
+                val hash = fingerprint(xpiFile)
+                val known = prefs.all.values.any { it is String && it.startsWith("$hash:") }
+                Triple(prefs, hash, known)
+            }.then { source ->
+                val (prefs, hash, known) = checkNotNull(source)
+                val controller = rt.webExtensionController
+                fun install(): GeckoResult<WebExtension> =
+                    xpiIo { XpiPatcher.patchIfNeeded(xpiFile, ctx.cacheDir) }.then { patched ->
+                        controller.install(Uri.fromFile(checkNotNull(patched)).toString())
+                    }.map { installed ->
+                        val ext = checkNotNull(installed) { "扩展安装返回空" }
+                        prefs.edit().putString(ext.id, "$hash:${ext.metaData.version.orEmpty()}").apply()
+                        extensions.bind(ext, replace = true)
+                        ext
                     }
-                }, { err ->
-                    Log.w(TAG, "installXpiFile FAILED: ${err?.message}", err)
-                    callback(false, err?.message ?: "安装失败")
-                })
-            }
-        }.start()
+
+                if (!known) return@then install()
+                controller.list().then { installed ->
+                    val existing = installed?.firstOrNull { ext ->
+                        ext.metaData.enabled &&
+                            prefs.getString(ext.id, null) == "$hash:${ext.metaData.version.orEmpty()}"
+                    }
+                    if (existing == null) install() else {
+                        Log.i(TAG, "XPI already installed: ${existing.id}")
+                        extensions.bind(existing)
+                        GeckoResult.fromValue(existing)
+                    }
+                }
+            }.accept({ ext ->
+                if (ext == null) callback(false, "扩展安装返回空")
+                else callback(true, ext.metaData.name ?: ext.id)
+            }, { err ->
+                Log.w(TAG, "installXpiFile FAILED: ${err?.message}", err)
+                callback(false, err?.message ?: "安装失败")
+            })
+        }
     }
 
     override fun uninstallExtension(extId: String, callback: (Boolean) -> Unit) {
@@ -238,16 +311,24 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime {
             return
         }
         mainHandler.post {
-            val ext = activeExtensions[extId]
+            val ext = extensions[extId]
             if (ext == null) {
                 callback(false)
                 return@post
             }
             try {
-                rt.webExtensionController.uninstall(ext).accept({
-                    activeExtensions.remove(extId)
+                rt.webExtensionController.uninstall(ext).map {
+                    appCtx?.getSharedPreferences(INSTALLED_XPIS, Context.MODE_PRIVATE)
+                        ?.edit()?.remove(extId)?.apply()
+                    if (extId == ADGUARD_ID) {
+                        appCtx?.getSharedPreferences(BUNDLED_PREFS, Context.MODE_PRIVATE)
+                            ?.edit()?.putBoolean(ADGUARD_ID, true)?.apply()
+                    }
+                    extensions.remove(extId)
+                }.accept({
                     callback(true)
-                }, {
+                }, { error ->
+                    Log.w(TAG, "uninstallExtension failed", error)
                     callback(false)
                 })
             } catch (t: Throwable) {
@@ -263,7 +344,7 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime {
             return
         }
         mainHandler.post {
-            val ext = activeExtensions[extId]
+            val ext = extensions[extId]
             if (ext == null) {
                 callback(false)
                 return@post
@@ -282,7 +363,7 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime {
                 }
                 op.accept({ updated ->
                     if (updated != null) {
-                        activeExtensions[updated.id] = updated
+                        extensions.bind(updated)
                     }
                     callback(true)
                 }, {
@@ -303,18 +384,18 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime {
         mainHandler.post {
             try {
                 rt.webExtensionController.list().accept({ exts ->
-                    activeExtensions.clear()
-                    val result = exts?.map { ext ->
-                        activeExtensions[ext.id] = ext
+                    val installed = exts.orEmpty().filterNot { it.isBuiltIn }
+                    extensions.reconcile(installed)
+                    val result = installed.map { ext ->
                         GeckoExtensionInfo(
                             id = ext.id,
                             name = ext.metaData.name ?: ext.id,
                             version = ext.metaData.version ?: "",
                             enabled = ext.metaData.enabled,
-                            hasAction = true,
+                            hasAction = extensions.hasAction(ext.id),
                             optionsUrl = ext.metaData.optionsPageUrl
                         )
-                    } ?: emptyList()
+                    }
                     callback(result)
                 }, {
                     callback(emptyList())
@@ -327,10 +408,14 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime {
     }
 
     override fun triggerExtensionAction(extId: String) {
-        activeExtensions[extId]?.let { ext ->
-            // Open extension options page or action if supported
-        }
+        mainHandler.post { if (runtime != null) extensions.click(null, extId) }
     }
+
+    override fun showExtensionAction(activity: Activity, extId: String): Boolean =
+        runtime != null && extensions.click(activity, extId)
+
+    override fun observeExtensionChanges(observer: () -> Unit): () -> Unit =
+        extensions.observe(observer)
 
     /**
      * GeckoView DebugConfig（YAML）：启动时设置 prefs。
@@ -379,6 +464,8 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime {
     }
 
     override fun shutdown() {
+        if (::extensionStartup.isInitialized) extensionStartup.close()
+        if (runtime != null) extensions.shutdown()
         runtime?.shutdown()
         runtime = null
     }

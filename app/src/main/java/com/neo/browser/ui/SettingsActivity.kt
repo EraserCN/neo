@@ -13,7 +13,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.neo.browser.NeoApp
 import com.neo.browser.R
@@ -23,6 +25,8 @@ import com.neo.browser.data.LocaleHelper
 import com.neo.browser.data.SearchEngine
 import com.neo.browser.data.UserAgentPreset
 import com.neo.browser.databinding.ActivitySettingsBinding
+import com.neo.browser.download.DownloadStatus
+import com.neo.browser.download.DownloadTask
 import com.neo.browser.engine.EngineType
 import com.neo.browser.engine.GeckoPluginLoader
 import com.neo.browser.engine.PasskeyHookManager
@@ -30,6 +34,8 @@ import com.neo.browser.security.AppLockManager
 import com.neo.browser.update.OtaUpdateManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -96,7 +102,7 @@ class SettingsActivity : AppCompatActivity() {
         // 从主页“插件可更新”弹窗跳入时自动触发下载/安装（消费 extra 避免旋转重建时重复触发）
         if (intent?.getBooleanExtra("auto_update_plugin", false) == true) {
             intent.removeExtra("auto_update_plugin")
-            startDownloadAndInstallPlugin(GeckoPluginLoader.getPluginDownloadUrl(this))
+            OtaUpdateManager.downloadPlugin(this, GeckoPluginLoader.getPluginDownloadUrl(this))
         }
 
         lifecycleScope.launch {
@@ -127,6 +133,7 @@ class SettingsActivity : AppCompatActivity() {
                 binding.swDarkWeb.isChecked = s.forceDarkWeb
                 binding.tvDarkWhitelistCount.text = getString(R.string.whitelist_count_fmt, s.darkModeWhitelist.size)
                 binding.swAiAutoPrompt.isChecked = s.aiAutoPromptEnabled
+                binding.swReaderAutoPrompt.isChecked = s.readerAutoPromptEnabled
                 binding.swHomePillBadge.isChecked = s.showHomePillBadge
                 binding.swPasskeySupport.isChecked = s.passkeySupportEnabled
                 binding.tvLanguageValue.text = when (s.appLanguage) {
@@ -338,6 +345,11 @@ class SettingsActivity : AppCompatActivity() {
             showDarkWhitelistDialog(repo)
         }
         binding.rowCustomRules.visibility = View.GONE
+        binding.swReaderAutoPrompt.setOnCheckedChangeListener { _, checked ->
+            if (repo.settings.value.readerAutoPromptEnabled != checked) {
+                repo.updateSettings { it.copy(readerAutoPromptEnabled = checked) }
+            }
+        }
         binding.swAiAutoPrompt.setOnCheckedChangeListener { _, checked ->
             repo.updateSettings { it.copy(aiAutoPromptEnabled = checked) }
         }
@@ -826,6 +838,16 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun setupEngineControls(app: NeoApp) {
         refreshEngineUi(app)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                app.downloadEngine.tasks.map { tasks ->
+                    tasks.firstOrNull { task ->
+                        task.managed?.kind == OtaUpdateManager.KIND_GECKO &&
+                            (task.status == DownloadStatus.QUEUED || task.status == DownloadStatus.RUNNING)
+                    }
+                }.distinctUntilChanged().collect { renderPluginDownload(app, it) }
+            }
+        }
         binding.btnSwitchEngine.setOnClickListener {
             if (isDownloadingPlugin) return@setOnClickListener
             val active = app.activeEngineType
@@ -853,7 +875,7 @@ class SettingsActivity : AppCompatActivity() {
                     .setNegativeButton(R.string.cancel, null)
                     .show()
             } else {
-                startDownloadAndInstallPlugin(GeckoPluginLoader.getPluginDownloadUrl(this))
+                OtaUpdateManager.downloadPlugin(this, GeckoPluginLoader.getPluginDownloadUrl(this))
             }
         }
 
@@ -934,7 +956,7 @@ class SettingsActivity : AppCompatActivity() {
                 val url = input.text.toString().trim()
                 if (url.startsWith("http://") || url.startsWith("https://")) {
                     GeckoPluginLoader.setPluginDownloadUrl(this, url)
-                    startDownloadAndInstallPlugin(url)
+                    OtaUpdateManager.downloadPlugin(this, url)
                 } else {
                     Toast.makeText(this, R.string.plugin_url_invalid, Toast.LENGTH_SHORT).show()
                 }
@@ -943,66 +965,25 @@ class SettingsActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun startDownloadAndInstallPlugin(url: String) {
-        isDownloadingPlugin = true
+    private fun renderPluginDownload(app: NeoApp, task: DownloadTask?) {
+        isDownloadingPlugin = task != null
+        if (task == null) {
+            refreshEngineUi(app)
+            return
+        }
         binding.btnSwitchEngine.isEnabled = false
         binding.btnSwitchEngine.text = getString(R.string.downloading_ellipsis)
         binding.progressEngineDownload.visibility = View.VISIBLE
-        binding.progressEngineDownload.isIndeterminate = true
-        binding.tvEngineStatus.text = getString(R.string.engine_connecting_download)
-
-        lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                val outDir = File(cacheDir, "gecko-plugin").apply { mkdirs() }
-                val outFile = File(outDir, "neo-gecko-engine.apk")
-                val req = Request.Builder().url(url).build()
-                pluginHttpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        throw IllegalStateException("HTTP ${resp.code}")
-                    }
-                    val body = resp.body ?: throw IllegalStateException("空响应")
-                    val total = body.contentLength()
-                    var downloaded = 0L
-                    val buf = ByteArray(16 * 1024)
-                    body.byteStream().use { input ->
-                        outFile.outputStream().use { output ->
-                            while (true) {
-                                val read = input.read(buf)
-                                if (read < 0) break
-                                output.write(buf, 0, read)
-                                downloaded += read
-                                if (total > 0) {
-                                    val pct = ((downloaded * 100) / total).toInt().coerceIn(0, 100)
-                                    val mbDone = String.format("%.1f", downloaded / (1024f * 1024f))
-                                    val mbTotal = String.format("%.1f", total / (1024f * 1024f))
-                                    withContext(Dispatchers.Main) {
-                                        binding.progressEngineDownload.isIndeterminate = false
-                                        binding.progressEngineDownload.progress = pct
-                                        binding.tvEngineStatus.text =
-                                            getString(R.string.engine_download_progress_fmt, mbDone, mbTotal, pct)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                withContext(Dispatchers.Main) {
-                    isDownloadingPlugin = false
-                    refreshEngineUi(application as NeoApp)
-                    launchApkInstaller(outFile)
-                }
-            } catch (t: Throwable) {
-                withContext(Dispatchers.Main) {
-                    isDownloadingPlugin = false
-                    refreshEngineUi(application as NeoApp)
-                    Toast.makeText(
-                        this@SettingsActivity,
-                        getString(R.string.engine_download_failed_fmt, t.message ?: getString(R.string.network_error)),
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            }
-        }
+        binding.progressEngineDownload.isIndeterminate = task.totalBytes <= 0
+        binding.progressEngineDownload.progress = task.progressPercent
+        binding.tvEngineStatus.text = if (task.totalBytes > 0) {
+            getString(
+                R.string.engine_download_progress_fmt,
+                String.format("%.1f", task.downloadedBytes / (1024f * 1024f)),
+                String.format("%.1f", task.totalBytes / (1024f * 1024f)),
+                task.progressPercent
+            )
+        } else getString(R.string.engine_connecting_download)
     }
 
     private fun installPluginFromContentUri(uri: Uri) {

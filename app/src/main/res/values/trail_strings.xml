@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="trail_title">标签页历史</string>
+    <string name="trail_private_title">无痕标签页历史</string>
+    <string name="trail_all">全部历史</string>
+    <string name="trail_empty">此标签页还没有浏览记录</string>
+    <string name="trail_current">当前页</string>
+    <string name="trail_back">后退 %1$d 页</string>
+    <string name="trail_forward">前进 %1$d 页</string>
+    <string name="trail_changed">页面已变化，请重新选择</string>
+</resources>

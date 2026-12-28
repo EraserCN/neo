@@ -14,22 +14,14 @@ import com.neo.browser.data.BrowserRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.File
-import java.io.RandomAccessFile
 import java.net.URLDecoder
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicLong
 
 data class ProbeResult(
     val fileName: String,
@@ -45,7 +37,8 @@ class DownloadEngine(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val tempDir = File(context.filesDir, "downloading").apply { mkdirs() }
-    private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val sources = DownloadSources(tempDir, context.cacheDir)
+    private val workers = DownloadWorkers(scope)
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -54,6 +47,7 @@ class DownloadEngine(
         .followSslRedirects(true)
         .build()
 
+    private val transfer = DownloadTransfer(client)
     val tasks = repository.tasks
 
     fun probeUrl(
@@ -70,7 +64,7 @@ class DownloadEngine(
         var serverMime = mimeType
 
         try {
-            val headReq = buildRequest(url, cookies, userAgent, referer).head().build()
+            val headReq = downloadRequest(url, cookies, userAgent, referer).head().build()
             client.newCall(headReq).execute().use { resp ->
                 if (resp.isSuccessful) {
                     val cl = resp.header("Content-Length")?.toLongOrNull() ?: -1L
@@ -86,17 +80,16 @@ class DownloadEngine(
 
         if (resolvedLength <= 0L || !supportsRange) {
             try {
-                val rangeReq = buildRequest(url, cookies, userAgent, referer)
+                val rangeReq = downloadRequest(url, cookies, userAgent, referer)
                     .header("Range", "bytes=0-0")
                     .get()
                     .build()
                 client.newCall(rangeReq).execute().use { resp ->
                     if (resp.code == 206) {
+                        resolvedLength = checkedRangeTotal(resp.header("Content-Range"), 0, 0, -1)
                         supportsRange = true
-                        val cr = resp.header("Content-Range") // bytes 0-0/12345
-                        val total = cr?.substringAfterLast('/')?.toLongOrNull()
-                        if (total != null && total > 0) resolvedLength = total
                     } else if (resp.isSuccessful) {
+                        supportsRange = false
                         val cl = resp.header("Content-Length")?.toLongOrNull() ?: -1L
                         if (cl > 0) resolvedLength = cl
                     }
@@ -125,10 +118,11 @@ class DownloadEngine(
         threadCount: Int,
         cookies: String?,
         userAgent: String?,
-        referer: String?
+        referer: String?,
+        managed: ManagedDownload? = null
     ): DownloadTask {
         val safeName = ensureUniqueName(sanitizeFileName(fileName))
-        val threads = if (supportsRange && totalBytes > 256 * 1024L) threadCount.coerceIn(1, 8) else 1
+        val threads = if (managed == null && supportsRange && totalBytes > 256 * 1024L) threadCount.coerceIn(1, 8) else 1
         val task = DownloadTask(
             url = url,
             fileName = safeName,
@@ -136,7 +130,8 @@ class DownloadEngine(
             totalBytes = totalBytes,
             status = DownloadStatus.QUEUED,
             threadCount = threads,
-            supportsRange = supportsRange,
+            supportsRange = supportsRange || managed != null,
+            managed = managed,
             cookies = cookies,
             userAgent = userAgent,
             referer = referer
@@ -146,295 +141,208 @@ class DownloadEngine(
         return task
     }
 
-    fun startTask(taskId: String) {
-        if (activeJobs[taskId]?.isActive == true) return
-        val task = repository.getTask(taskId) ?: return
-        if (task.status == DownloadStatus.COMPLETED) return
+    /** Takes ownership of a complete private file. Only the rename and enqueue happen on the caller. */
+    @Synchronized
+    fun enqueueLocalFile(file: File, fileName: String, mimeType: String): DownloadTask {
+        val task = sources.adopt(file, ensureUniqueName(sanitizeFileName(fileName)), mimeType)
+        repository.addOrUpdate(task)
+        startTask(task.id)
+        return task
+    }
 
-        if (browserRepository.settings.value.wifiOnlyDownload && !isWifiConnected()) {
-            repository.updateTask(taskId) {
-                it.copy(
-                    status = DownloadStatus.PAUSED,
-                    errorMessage = "已开启仅 Wi-Fi 下载，当前非 Wi-Fi 网络"
-                )
-            }
+    @Synchronized
+    fun startTask(taskId: String) {
+        val task = repository.getTask(taskId) ?: return
+        if (task.status == DownloadStatus.COMPLETED || task.status == DownloadStatus.RUNNING) return
+        startTasks(listOf(task))
+    }
+
+    @Synchronized
+    fun resumeAll() {
+        startTasks(tasks.value.filter { it.status == DownloadStatus.PAUSED || it.status == DownloadStatus.FAILED })
+    }
+
+    private fun startTasks(selected: List<DownloadTask>) {
+        if (selected.isEmpty()) return
+        val needsWifi = browserRepository.settings.value.wifiOnlyDownload &&
+            selected.any { !it.isLocalFile } && !isWifiConnected()
+        val (blocked, ready) = selected.partition { needsWifi && !it.isLocalFile }
+        if (blocked.isNotEmpty()) {
+            repository.updateTasks(blocked.mapTo(mutableSetOf()) { it.id }) {
+                it.copy(status = DownloadStatus.PAUSED, errorMessage = "已开启仅 Wi-Fi 下载，当前非 Wi-Fi 网络")
+            }.forEach { DownloadService.showResult(context, it) }
+        }
+        if (ready.isEmpty()) return
+        val ids = ready.mapTo(mutableSetOf()) { it.id }
+        ready.filter { it.status != DownloadStatus.QUEUED }.forEach { workers.cancel(it.id) }
+        repository.updateTasks(ids) {
+            it.copy(status = DownloadStatus.QUEUED, errorMessage = null,
+                downloadedBytes = if (it.isLocalFile) 0L else it.downloadedBytes)
+        }
+        try {
+            context.startForegroundService(Intent(context, DownloadService::class.java))
+        } catch (e: RuntimeException) {
+            repository.updateTasks(ids) {
+                it.copy(status = DownloadStatus.FAILED, errorMessage = "无法启动下载服务，请在前台重试")
+            }.forEach { DownloadService.showResult(context, it) }
             return
         }
-
-        startForegroundService()
-
-        val job = scope.launch {
-            runDownloadJob(taskId)
-        }
-        activeJobs[taskId] = job
-    }
-
-    fun pauseTask(taskId: String) {
-        activeJobs.remove(taskId)?.cancel()
-        repository.updateTask(taskId) {
-            if (it.status == DownloadStatus.RUNNING || it.status == DownloadStatus.QUEUED) {
-                it.copy(status = DownloadStatus.PAUSED, speedBytesPerSec = 0L, etaSeconds = -1L)
-            } else it
+        for (id in ids) {
+            DownloadService.dismissTask(context, id)
+            workers.start(id) { runDownloadJob(id) }
         }
     }
 
-    fun pauseAll() {
-        activeJobs.keys.toList().forEach { pauseTask(it) }
+    fun pauseTask(taskId: String) = pauseTasks(taskId)
+
+    fun pauseAll() = pauseTasks(null)
+
+    @Synchronized
+    private fun pauseTasks(taskId: String?) {
+        val ids = tasks.value.filter { it.canPause && (taskId == null || it.id == taskId) }
+            .mapTo(mutableSetOf()) { it.id }
+        ids.forEach { workers.cancel(it) }
+        repository.updateTasks(ids) {
+            it.copy(status = DownloadStatus.PAUSED, speedBytesPerSec = 0L, etaSeconds = -1L)
+        }.forEach { DownloadService.showResult(context, it) }
     }
 
-    fun resumeAll() {
-        repository.tasks.value
-            .filter { it.status == DownloadStatus.PAUSED || it.status == DownloadStatus.FAILED }
-            .forEach { startTask(it.id) }
-    }
-
+    @Synchronized
     fun deleteTask(taskId: String, deleteLocalFile: Boolean) {
-        activeJobs.remove(taskId)?.cancel()
-        val task = repository.getTask(taskId)
-        File(tempDir, "$taskId.part").delete()
-        if (deleteLocalFile && task != null) {
-            deleteCompletedOutput(task)
-        }
+        val task = repository.getTask(taskId) ?: return
+        if (task.installingExtension) return
+        workers.cancel(taskId)
         repository.removeTask(taskId)
+        DownloadService.dismissTask(context, taskId)
+        sources.fileFor(task).delete()
+        if (deleteLocalFile) deleteCompletedOutput(task)
+    }
+
+    @Synchronized
+    fun cancelUnfinished(taskId: String) {
+        // A delayed notification action must never delete a completed file.
+        if (repository.getTask(taskId)?.status != DownloadStatus.COMPLETED) {
+            deleteTask(taskId, deleteLocalFile = false)
+        }
     }
 
     private suspend fun runDownloadJob(taskId: String) {
-        var current = repository.updateTask(taskId) {
-            it.copy(status = DownloadStatus.RUNNING, errorMessage = null)
+        val jobContext = currentCoroutineContext()
+        var task = synchronized(this) {
+            jobContext.ensureActive()
+            // The QUEUED state is already durable and has the same restart semantics.
+            repository.updateTask(taskId, persist = false) { it.copy(status = DownloadStatus.RUNNING) }
         } ?: return
-
-        val partFile = File(tempDir, "${current.id}.part")
+        val part = sources.fileFor(task)
+        var triedFallback = false
         try {
-            // Re-probe if totalBytes unknown
-            if (current.totalBytes <= 0L) {
-                val probe = probeUrl(
-                    current.url,
-                    null,
-                    current.mimeType,
-                    current.cookies,
-                    current.userAgent,
-                    current.referer
-                )
-                current = repository.updateTask(taskId) {
-                    it.copy(
-                        totalBytes = probe.contentLength,
-                        supportsRange = probe.supportsRange,
-                        threadCount = if (probe.supportsRange && probe.contentLength > 256 * 1024L) {
-                            it.threadCount.coerceIn(1, 8)
-                        } else 1
-                    )
-                } ?: return
-            }
-
-            if (current.supportsRange && current.totalBytes > 0L && current.threadCount > 1) {
-                downloadSegmented(current, partFile)
-            } else {
-                downloadSingleStream(current, partFile)
-            }
-
-            val finalTask = repository.getTask(taskId) ?: return
-            if (finalTask.status == DownloadStatus.PAUSED) return
-
-            val saved = publishToDownloads(partFile, finalTask.fileName, finalTask.mimeType)
-            partFile.delete()
-
-            repository.updateTask(taskId) {
-                it.copy(
-                    status = DownloadStatus.COMPLETED,
-                    downloadedBytes = if (it.totalBytes > 0) it.totalBytes else saved.second,
-                    totalBytes = if (it.totalBytes > 0) it.totalBytes else saved.second,
-                    speedBytesPerSec = 0L,
-                    etaSeconds = 0L,
-                    contentUriString = saved.first?.toString(),
-                    localPath = saved.third,
-                    completedAt = System.currentTimeMillis()
-                )
-            }
-        } catch (_: CancellationException) {
-            // Paused or cancelled cleanly
-            repository.persistNow()
-        } catch (e: Exception) {
-            repository.updateTask(taskId) {
-                it.copy(
-                    status = DownloadStatus.FAILED,
-                    speedBytesPerSec = 0L,
-                    etaSeconds = -1L,
-                    errorMessage = e.message ?: "下载失败"
-                )
-            }
-        } finally {
-            activeJobs.remove(taskId)
-        }
-    }
-
-    private suspend fun downloadSegmented(initialTask: DownloadTask, partFile: File) = coroutineScope {
-        val total = initialTask.totalBytes
-        val segments = if (initialTask.segments.isNotEmpty() && partFile.exists() && partFile.length() == total) {
-            initialTask.segments
-        } else {
-            RandomAccessFile(partFile, "rw").use { raf -> raf.setLength(total) }
-            buildSegments(total, initialTask.threadCount)
-        }
-
-        val segmentDownloaded = Array(segments.size) { idx -> AtomicLong(segments[idx].downloadedBytes) }
-        val totalDownloaded = AtomicLong(segments.sumOf { it.downloadedBytes })
-
-        val monitorJob = launch {
-            var lastBytes = totalDownloaded.get()
-            var lastTime = System.currentTimeMillis()
-            var emaSpeed = 0.0
-            while (isActive) {
-                delay(400)
-                val now = System.currentTimeMillis()
-                val curBytes = totalDownloaded.get()
-                val dt = ((now - lastTime).coerceAtLeast(1L)) / 1000.0
-                val instSpeed = (curBytes - lastBytes) / dt
-                emaSpeed = if (emaSpeed == 0.0) instSpeed else (0.4 * instSpeed + 0.6 * emaSpeed)
-                val speed = emaSpeed.toLong().coerceAtLeast(0L)
-                val eta = if (speed > 0 && total > curBytes) (total - curBytes) / speed else -1L
-                val updatedSegs = segments.mapIndexed { i, seg ->
-                    seg.copy(downloadedBytes = segmentDownloaded[i].get())
-                }
-                repository.updateTask(initialTask.id, persist = false) {
-                    it.copy(
-                        downloadedBytes = curBytes,
-                        speedBytesPerSec = speed,
-                        etaSeconds = eta,
-                        segments = updatedSegs
-                    )
-                }
-                lastBytes = curBytes
-                lastTime = now
-            }
-        }
-
-        try {
-            val jobs = segments.mapIndexed { idx, seg ->
-                async(Dispatchers.IO) {
-                    if (seg.isFinished) return@async
-                    val startOffset = seg.startByte + segmentDownloaded[idx].get()
-                    val endOffset = seg.endByte
-                    if (startOffset > endOffset) return@async
-
-                    val req = buildRequest(
-                        initialTask.url,
-                        initialTask.cookies,
-                        initialTask.userAgent,
-                        initialTask.referer
-                    ).header("Range", "bytes=$startOffset-$endOffset").get().build()
-
-                    client.newCall(req).execute().use { resp ->
-                        if (resp.code != 206 && resp.code != 200) {
-                            throw IllegalStateException("HTTP ${resp.code}")
+            while (true) {
+                jobContext.ensureActive()
+                var finishing = false
+                try {
+                    val downloaded = transfer.download(task, part) { progress, persist ->
+                        repository.updateTask(taskId, persist) { current ->
+                            val running = current.status == DownloadStatus.RUNNING
+                            progress.copy(
+                                status = current.status,
+                                errorMessage = current.errorMessage,
+                                speedBytesPerSec = if (running) progress.speedBytesPerSec else 0L,
+                                etaSeconds = if (running) progress.etaSeconds else -1L
+                            )
                         }
-                        val body = resp.body ?: throw IllegalStateException("空响应体")
-                        val buf = ByteArray(16 * 1024)
-                        RandomAccessFile(partFile, "rw").use { raf ->
-                            raf.seek(startOffset)
-                            val stream = body.byteStream()
-                            while (isActive) {
-                                val read = stream.read(buf)
-                                if (read == -1) break
-                                raf.write(buf, 0, read)
-                                segmentDownloaded[idx].addAndGet(read.toLong())
-                                totalDownloaded.addAndGet(read.toLong())
+                    }
+                    jobContext.ensureActive()
+                    check(part.isFile && part.length() == downloaded.totalBytes &&
+                        downloaded.downloadedBytes == downloaded.totalBytes) { "下载不完整" }
+                    finishing = true
+                    val saved = if (downloaded.managed != null) {
+                        if (downloaded.managed.kind == ManagedDownloads.XPI) {
+                            // The actual extension install cannot be rolled back. Use the same lock
+                            // as pause/delete to make this transition indivisible with user actions.
+                            synchronized(this) {
+                                jobContext.ensureActive()
+                                checkNotNull(repository.updateTask(taskId, persist = false) {
+                                    it.copy(installingExtension = true)
+                                })
                             }
                         }
+                        val result = ManagedDownloads.finish(context, downloaded, part)
+                        Triple(null, downloaded.downloadedBytes, result?.absolutePath)
+                    } else {
+                        publishToDownloads(part, downloaded)
+                    }
+                    val completed = downloaded.copy(
+                        status = DownloadStatus.COMPLETED, speedBytesPerSec = 0L, etaSeconds = 0L,
+                        cookies = null, segments = emptyList(), rangeValidator = null,
+                        contentUriString = saved.first?.toString(), localPath = saved.third,
+                        completedAt = System.currentTimeMillis()
+                    )
+                    synchronized(this) {
+                        if (!jobContext.isActive || repository.getTask(taskId) == null) {
+                            if (saved.third != part.absolutePath) deleteCompletedOutput(completed)
+                            return
+                        }
+                        repository.updateTask(taskId) { completed }
+                        if (part.absolutePath != saved.third) part.delete()
+                        DownloadService.showResult(context, completed)
+                    }
+                    return
+                } catch (e: Exception) {
+                    jobContext.ensureActive()
+                    if (e is CancellationException) throw e
+                    val fallback = if (task.managed != null && !triedFallback) {
+                        ManagedDownloads.fullFallback(task)
+                    } else null
+                    synchronized(this) {
+                        jobContext.ensureActive()
+                        if (fallback != null) {
+                            require(fallback.id == taskId && fallback.managed != null)
+                            check(!part.exists() || part.delete()) { "无法重置增量补丁" }
+                            task = fallback.copy(
+                                threadCount = 1, supportsRange = true, status = DownloadStatus.RUNNING,
+                                segments = emptyList(), rangeValidator = null, downloadedBytes = 0
+                            )
+                            repository.updateTask(taskId) { task }
+                            triedFallback = true
+                        } else {
+                            if (finishing && task.managed != null) {
+                                part.delete()
+                                repository.updateTask(taskId) { it.copy(downloadedBytes = 0, rangeValidator = null) }
+                            }
+                            throw e
+                        }
                     }
                 }
             }
-            jobs.awaitAll()
-        } finally {
-            monitorJob.cancel()
-            val finalSegs = segments.mapIndexed { i, seg ->
-                seg.copy(downloadedBytes = segmentDownloaded[i].get())
-            }
-            repository.updateTask(initialTask.id, persist = true) {
-                it.copy(
-                    downloadedBytes = totalDownloaded.get(),
-                    segments = finalSegs
-                )
-            }
-        }
-    }
-
-    private suspend fun downloadSingleStream(task: DownloadTask, partFile: File) = coroutineScope {
-        val existingBytes = if (task.supportsRange && partFile.exists()) partFile.length() else 0L
-        val reqBuilder = buildRequest(task.url, task.cookies, task.userAgent, task.referer).get()
-        if (existingBytes > 0L && task.supportsRange) {
-            reqBuilder.header("Range", "bytes=$existingBytes-")
-        }
-
-        val downloaded = AtomicLong(existingBytes)
-        val monitorJob = launch {
-            var lastBytes = downloaded.get()
-            var lastTime = System.currentTimeMillis()
-            while (isActive) {
-                delay(400)
-                val now = System.currentTimeMillis()
-                val cur = downloaded.get()
-                val speed = (((cur - lastBytes) * 1000L) / (now - lastTime).coerceAtLeast(1L)).coerceAtLeast(0L)
-                val eta = if (speed > 0 && task.totalBytes > cur) (task.totalBytes - cur) / speed else -1L
-                repository.updateTask(task.id, persist = false) {
-                    it.copy(downloadedBytes = cur, speedBytesPerSec = speed, etaSeconds = eta)
+        } catch (e: Exception) {
+            synchronized(this) {
+                if (!jobContext.isActive) return
+                val failed = repository.updateTask(taskId) {
+                    it.copy(
+                        status = DownloadStatus.FAILED, installingExtension = false, speedBytesPerSec = 0L,
+                        etaSeconds = -1L, errorMessage = e.message ?: "下载失败"
+                    )
                 }
-                lastBytes = cur
-                lastTime = now
-            }
-        }
-
-        try {
-            client.newCall(reqBuilder.build()).execute().use { resp ->
-                if (!resp.isSuccessful && resp.code != 206) {
-                    throw IllegalStateException("HTTP ${resp.code}")
-                }
-                val append = (resp.code == 206 && existingBytes > 0L)
-                if (!append) {
-                    downloaded.set(0L)
-                }
-                val totalLen = if (task.totalBytes > 0L) task.totalBytes else {
-                    val cl = resp.body?.contentLength() ?: -1L
-                    if (cl > 0) cl + downloaded.get() else -1L
-                }
-                if (totalLen > 0L) {
-                    repository.updateTask(task.id, persist = false) { it.copy(totalBytes = totalLen) }
-                }
-
-                val body = resp.body ?: throw IllegalStateException("空响应体")
-                val buf = ByteArray(16 * 1024)
-                java.io.FileOutputStream(partFile, append).use { out ->
-                    val stream = body.byteStream()
-                    while (isActive) {
-                        val read = stream.read(buf)
-                        if (read == -1) break
-                        out.write(buf, 0, read)
-                        downloaded.addAndGet(read.toLong())
-                    }
-                }
+                if (failed != null) DownloadService.showResult(context, failed)
             }
         } finally {
-            monitorJob.cancel()
-            repository.updateTask(task.id, persist = true) {
-                it.copy(downloadedBytes = downloaded.get())
+            synchronized(this) {
+                // The cancelled writer reports its final byte count while closing the
+                // response. Update the paused notification only if it is still paused.
+                val latest = repository.getTask(taskId)
+                if (latest == null) part.delete()
+                else if (latest.status == DownloadStatus.PAUSED) DownloadService.showResult(context, latest)
             }
         }
     }
 
-    private fun buildSegments(totalBytes: Long, threadCount: Int): List<DownloadSegment> {
-        val segSize = totalBytes / threadCount
-        return (0 until threadCount).map { i ->
-            val start = i * segSize
-            val end = if (i == threadCount - 1) totalBytes - 1 else (start + segSize - 1)
-            DownloadSegment(index = i, startByte = start, endByte = end, downloadedBytes = 0L)
-        }
-    }
-
-    private fun publishToDownloads(
+    private suspend fun publishToDownloads(
         partFile: File,
-        fileName: String,
-        mimeType: String
+        task: DownloadTask
     ): Triple<Uri?, Long, String?> {
         val size = partFile.length()
+        val fileName = task.fileName
+        val mimeType = task.mimeType
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, fileName)
@@ -445,21 +353,53 @@ class DownloadEngine(
             val resolver = context.contentResolver
             val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                 ?: throw IllegalStateException("无法写入系统下载目录")
-            resolver.openOutputStream(uri)?.use { out ->
-                partFile.inputStream().use { input -> input.copyTo(out) }
+            try {
+                val out = checkNotNull(resolver.openOutputStream(uri)) { "无法写入下载文件" }
+                out.use { copyToOutput(partFile, it, task) }
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                check(resolver.update(uri, values, null, null) > 0) { "无法发布下载文件" }
+                return Triple(uri, size, "Download/NeoBrowser/$fileName")
+            } catch (e: Exception) {
+                runCatching { resolver.delete(uri, null, null) }
+                throw e
             }
-            values.clear()
-            values.put(MediaStore.Downloads.IS_PENDING, 0)
-            resolver.update(uri, values, null, null)
-            return Triple(uri, size, "Download/NeoBrowser/$fileName")
         } else {
             @Suppress("DEPRECATION")
             val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "NeoBrowser")
             dir.mkdirs()
             val dest = File(dir, fileName)
-            partFile.copyTo(dest, overwrite = true)
-            return Triple(Uri.fromFile(dest), size, dest.absolutePath)
+            check(dest.createNewFile()) { "已有同名文件，请重命名" }
+            try {
+                dest.outputStream().use { copyToOutput(partFile, it, task) }
+                return Triple(Uri.fromFile(dest), size, dest.absolutePath)
+            } catch (e: Exception) {
+                dest.delete()
+                throw e
+            }
         }
+    }
+
+    private suspend fun copyToOutput(file: File, out: java.io.OutputStream, task: DownloadTask) {
+        val context = currentCoroutineContext()
+        var copied = 0L
+        var lastUpdate = System.nanoTime()
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                context.ensureActive()
+                val n = input.read(buffer)
+                if (n < 0) break
+                out.write(buffer, 0, n)
+                copied += n
+                if (task.isLocalFile && System.nanoTime() - lastUpdate >= 400_000_000L) {
+                    repository.updateTask(task.id, persist = false) { it.copy(downloadedBytes = copied) }
+                    lastUpdate = System.nanoTime()
+                }
+            }
+        }
+        context.ensureActive()
+        check(copied == task.totalBytes) { "文件写入不完整" }
     }
 
     private fun deleteCompletedOutput(task: DownloadTask) {
@@ -479,31 +419,6 @@ class DownloadEngine(
             }
         } catch (_: Exception) {
         }
-    }
-
-    private fun startForegroundService() {
-        try {
-            val intent = Intent(context, DownloadService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun buildRequest(
-        url: String,
-        cookies: String?,
-        userAgent: String?,
-        referer: String?
-    ): Request.Builder {
-        val builder = Request.Builder().url(url)
-        if (!userAgent.isNullOrBlank()) builder.header("User-Agent", userAgent)
-        if (!cookies.isNullOrBlank()) builder.header("Cookie", cookies)
-        if (!referer.isNullOrBlank()) builder.header("Referer", referer)
-        return builder
     }
 
     private fun isWifiConnected(): Boolean {

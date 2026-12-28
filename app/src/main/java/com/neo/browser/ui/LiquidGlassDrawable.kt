@@ -32,7 +32,7 @@ class LiquidGlassDrawable(
 
     private val density = context.resources.displayMetrics.density
     private val cornerPx = cornerDp * density
-    private val strokePx = (if (isInnerPill) 0.9f else 1.2f) * density
+    private val strokePx = (if (isMatrixTheme) 1.2f else 0.85f) * density
     private val isDarkUi: Boolean
         get() = (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
                 Configuration.UI_MODE_NIGHT_YES
@@ -152,13 +152,13 @@ class LiquidGlassDrawable(
                     Color.argb(fillAlpha(255), 28, 32, 40)
                 ),
                 intArrayOf(
-                    Color.argb(scaleAlpha(52), 255, 255, 255),
+                    Color.argb(scaleAlpha(25), 255, 255, 255),
                     Color.argb(0, 255, 255, 255)
                 ),
                 intArrayOf(
-                    Color.argb(scaleAlpha(155, 0.30f), 255, 255, 255),
+                    Color.argb(scaleAlpha(92, 0.30f), 255, 255, 255),
                     Color.argb(scaleAlpha(64, 0.25f), 120, 132, 150),
-                    Color.argb(scaleAlpha(118, 0.30f), 255, 255, 255)
+                    Color.argb(scaleAlpha(70, 0.30f), 255, 255, 255)
                 )
             )
 

@@ -1,0 +1,21 @@
+<resources>
+    <string name="reader_view_close">Exit reader view</string>
+    <string name="reader_view_settings">Reader settings</string>
+    <string name="reader_view_reset">Reset</string>
+    <string name="reader_view_minutes">%1$d min read</string>
+    <string name="reader_view_font">Font</string>
+    <string name="reader_view_size">Text size</string>
+    <string name="reader_view_spacing">Line spacing</string>
+    <string name="reader_view_width">Text width</string>
+    <string name="reader_view_less">Decrease %1$s</string>
+    <string name="reader_view_more">Increase %1$s</string>
+    <string-array name="reader_view_fonts">
+        <item>Sans serif</item><item>Serif</item>
+    </string-array>
+    <string-array name="reader_view_themes">
+        <item>Auto</item><item>Light</item><item>Sepia</item><item>Dark</item>
+    </string-array>
+    <string-array name="reader_view_widths">
+        <item>Narrow</item><item>Default</item><item>Wide</item>
+    </string-array>
+</resources>

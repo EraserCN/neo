@@ -98,6 +98,7 @@ data class BrowserSettings(
     val restoreTabsOnStart: Boolean = true,
     val javaScriptEnabled: Boolean = true,
     val aiAutoPromptEnabled: Boolean = true,
+    val readerAutoPromptEnabled: Boolean = true,
     val aiGlobalEnabled: Boolean = true,
     val showHomePillBadge: Boolean = true,
     val bottomBarGlassOpacity: Int = 80,

@@ -1,0 +1,22 @@
+<resources>
+    <string name="library_search_history">Search history</string>
+    <string name="library_search_bookmarks">Search bookmarks</string>
+    <string name="library_reset">Reset filters</string>
+    <string name="library_no_results">No matching pages</string>
+    <string name="library_history_empty">No browsing history yet</string>
+    <string name="library_bookmarks_empty">No bookmarks yet</string>
+    <string name="library_clear_query">Clear search</string>
+    <string name="library_actions">More options</string>
+    <string name="library_copied">Link copied</string>
+    <string name="library_ask_delete_history">Delete this visit?</string>
+    <string name="library_ask_delete_bookmark">Delete this bookmark?</string>
+    <string name="library_clear_history">Clear browsing history</string>
+    <string name="library_clear_confirm">Clear browsing history for %1$s?</string>
+    <string name="library_clear_note">This removes visits to all sites for that period. Bookmarks, cookies and sign-ins will be kept.</string>
+    <string name="library_clear_all">All time</string>
+    <string name="library_today">Today</string>
+    <string name="library_15_minutes">Last 15 minutes</string>
+    <string name="library_1_hour">Last hour</string>
+    <string name="library_3_hours">Last 3 hours</string>
+    <string name="library_count">%1$d</string>
+</resources>

@@ -96,28 +96,6 @@ object AiSummarizerClient {
         }
     }
 
-    fun fetchReadableMetaFallback(url: String): Pair<Int, Int> {
-        return try {
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", USER_AGENT)
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return 0 to 0
-                val html = resp.body?.string().orEmpty()
-                val imgCount = Regex("<img\\b", RegexOption.IGNORE_CASE).findAll(html).count()
-                val cleaned = html.replace(Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), " ")
-                    .replace(Regex("<style[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), " ")
-                    .replace(Regex("<[^>]+>"), " ")
-                    .replace(Regex("\\s+"), "")
-                    .trim()
-                cleaned.length to imgCount
-            }
-        } catch (_: Exception) {
-            0 to 0
-        }
-    }
-
     fun fetchReadableTextFallback(url: String): String {
         return try {
             val req = Request.Builder()

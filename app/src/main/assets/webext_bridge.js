@@ -1,6 +1,15 @@
 (function () {
     "use strict";
 
+    // All matched rules for one extension in this document share callbacks and listeners.
+    const contentApis = new Map();
+    const injectedRules = new Set();
+    window.__neoBeginContentRule = function (ruleKey) {
+        if (injectedRules.has(ruleKey)) return false;
+        injectedRules.add(ruleKey);
+        return true;
+    };
+
     function createWebExtApi(meta, nativeRef, secretToken) {
         if (!nativeRef || !meta || !meta.extId) {
             return null;
@@ -10,6 +19,10 @@
         const extUuid = meta.extUuid;
         const contextType = meta.contextType || "content"; // background | popup | options | content
         const tabId = typeof meta.tabId === "number" ? meta.tabId : -1;
+        const contentKey = JSON.stringify([extId, extUuid, tabId]);
+        if (contextType === "content" && contentApis.has(contentKey)) {
+            return contentApis.get(contentKey);
+        }
         const manifest = meta.manifest || {};
         const locales = meta.locales || {};
         const virtualOrigin = "https://" + extUuid + ".neo-ext.local";
@@ -423,6 +436,8 @@
                     emitEvent("alarms.onAlarm", [data]);
                 } else if (eventName === "runtime.onInstalled") {
                     emitEvent("runtime.onInstalled", [data]);
+                } else if (eventName === "runtime.onStartup") {
+                    emitEvent("runtime.onStartup", []);
                 }
             }
         };
@@ -715,6 +730,21 @@
         const scriptingApi = {
             ExecutionWorld: { ISOLATED: "ISOLATED", MAIN: "MAIN" },
             executeScript(injection, cb) {
+                // Functions disappear during JSON serialization. Serialize just the
+                // callable and pass the arguments as data, without changing the caller's object.
+                if (injection && typeof injection.func === "function") {
+                    if (injection.files || injection.code) throw new TypeError("Provide only one script source");
+                    const args = injection.args === undefined ? [] : injection.args;
+                    if (!Array.isArray(args)) throw new TypeError("args must be an array");
+                    let source = Function.prototype.toString.call(injection.func).trim();
+                    if (/^(async\s+)?[\w$]+\s*\(/.test(source) && !/^(async\s+)?function\b/.test(source)
+                        && !/^async\s*\(/.test(source)) {
+                        // Method shorthand, e.g. { func(value) { return value; } }.
+                        source = source.replace(/^(async\s+)?/, "$1function ");
+                    }
+                    const code = "(" + source + ")(..." + JSON.stringify(args) + ")";
+                    return callNativeAsync("scripting.executeScript", { target: injection.target, code }, cb);
+                }
                 return callNativeAsync("scripting.executeScript", injection || {}, cb);
             },
             insertCSS(injection, cb) {
@@ -1073,6 +1103,7 @@
             });
         }
 
+        if (contextType === "content") contentApis.set(contentKey, api);
         return api;
     }
 

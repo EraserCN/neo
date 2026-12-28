@@ -5,16 +5,25 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// NeoApp exposes the plugin APK as Gecko's resource://android/ package.
+val readerAssetsDir = layout.buildDirectory.dir("generated/readerAssets")
+val syncReaderAssets by tasks.registering(Sync::class) {
+    from(rootProject.file("app/src/main/assets")) { include("reader/**") }
+    into(readerAssetsDir)
+}
+tasks.named("preBuild") { dependsOn(syncReaderAssets) }
+
 android {
     namespace = "com.neo.browser.gecko"
     compileSdk = 35
+    sourceSets.getByName("main").assets.srcDir(readerAssetsDir)
 
     defaultConfig {
         applicationId = "com.neo.browser.gecko"
         minSdk = 27
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.0.17"
+        versionCode = 18
+        versionName = "1.0.18"
 
         ndk {
             abiFilters += "arm64-v8a"

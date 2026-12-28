@@ -26,7 +26,8 @@ import com.neo.browser.download.DownloadCategory
 import com.neo.browser.download.DownloadFormatter
 import com.neo.browser.download.DownloadStatus
 import com.neo.browser.download.DownloadTask
-import com.neo.browser.extensions.ExtensionSource
+import com.neo.browser.download.ManagedDownloads
+import com.neo.browser.extensions.XpiInstaller
 import com.neo.browser.databinding.ActivityDownloadManagerBinding
 import com.neo.browser.databinding.ItemDownloadTaskBinding
 import kotlinx.coroutines.Dispatchers
@@ -213,18 +214,10 @@ class DownloadManagerActivity : AppCompatActivity() {
         val app = application as NeoApp
         lifecycleScope.launch {
             try {
-                val ext = withContext(Dispatchers.IO) {
-                    contentResolver.openInputStream(uri)?.use { stream ->
-                        app.extensionManager.installXpiStream(
-                            stream,
-                            ExtensionSource.LOCAL_XPI,
-                            task.url
-                        )
-                    } ?: throw IllegalStateException("无法打开文件流")
-                }
+                val name = XpiInstaller.install(app, uri)
                 Toast.makeText(
                     this@DownloadManagerActivity,
-                    "已安装 Firefox 插件: ${ext.name} v${ext.version}",
+                    "已安装到 ${app.activeEngineType.displayName} · $name",
                     Toast.LENGTH_LONG
                 ).show()
             } catch (e: Exception) {
@@ -257,11 +250,11 @@ class DownloadManagerActivity : AppCompatActivity() {
             append("文件名: ${task.fileName}\n")
             append("状态: ${task.status}\n")
             append("大小: ${DownloadFormatter.formatBytes(task.totalBytes)}\n")
-            append("线程: ${task.threadCount} 线程 (${if (task.supportsRange) "支持断点续传" else "单流"})\n")
-            append("位置: ${task.localPath ?: "下载目录"}\n")
+            if (!task.isLocalFile) append("线程: ${task.threadCount} 线程 (${if (task.supportsRange) "支持断点续传" else "单流"})\n")
+            append("位置: ${task.localPath ?: if (task.managed != null) "应用内管理" else "下载目录"}\n")
             append("创建时间: ${df.format(Date(task.createdAt))}\n")
             task.errorMessage?.let { append("错误: $it\n") }
-            append("\n链接:\n${task.url}")
+            if (task.url.isNotBlank()) append("\n链接:\n${task.url}")
         }
         MaterialAlertDialogBuilder(this)
             .setTitle("下载详情")
@@ -309,12 +302,16 @@ class DownloadManagerActivity : AppCompatActivity() {
             val dp = resources.displayMetrics.density
             b.root.setPadding((14 * dp).toInt(), (8 * dp).toInt(), (8 * dp).toInt(), (8 * dp).toInt())
 
-            b.tvDlStatusMeta.visibility = if (t.status == DownloadStatus.COMPLETED) View.GONE else View.VISIBLE
-            b.tvDlStatusMeta.text = when (t.status) {
+            b.tvDlStatusMeta.visibility = if (t.status == DownloadStatus.COMPLETED && t.managed == null) View.GONE else View.VISIBLE
+            b.tvDlStatusMeta.text = if (t.installingExtension) "正在安装扩展" else when (t.status) {
                 DownloadStatus.RUNNING -> "$sizeText · ${DownloadFormatter.formatSpeed(t.speedBytesPerSec)} · ${DownloadFormatter.formatEta(t.etaSeconds)} (${t.threadCount}线程)"
                 DownloadStatus.QUEUED -> "等待中..."
                 DownloadStatus.PAUSED -> "已暂停 · $sizeText${t.errorMessage?.let { " · $it" } ?: ""}"
-                DownloadStatus.COMPLETED -> ""
+                DownloadStatus.COMPLETED -> when (t.managed?.kind) {
+                    ManagedDownloads.XPI -> "已安装到 ${com.neo.browser.engine.EngineType.fromId(t.managed.payload).displayName} · 管理扩展"
+                    null -> ""
+                    else -> "更新包已就绪 · 点击安装"
+                }
                 DownloadStatus.FAILED -> "失败: ${t.errorMessage ?: "未知错误"}"
             }
 
@@ -324,7 +321,7 @@ class DownloadManagerActivity : AppCompatActivity() {
 
             when (t.status) {
                 DownloadStatus.RUNNING, DownloadStatus.QUEUED -> {
-                    b.btnDlAction.visibility = View.VISIBLE
+                    b.btnDlAction.visibility = if (t.installingExtension) View.GONE else View.VISIBLE
                     b.btnDlAction.setImageResource(R.drawable.ic_pause)
                     b.btnDlAction.setOnClickListener {
                         (application as NeoApp).downloadEngine.pauseTask(t.id)
@@ -345,9 +342,12 @@ class DownloadManagerActivity : AppCompatActivity() {
             // 紧凑模式：隐藏底部按钮条，点击整行直接打开文件，更多操作收进右侧三个点
             b.layoutDlActionChips.visibility = View.GONE
             b.root.setOnClickListener {
+                if (t.installingExtension) return@setOnClickListener
                 when (t.status) {
                     DownloadStatus.COMPLETED -> {
-                        if (t.category == DownloadCategory.EXTENSION) {
+                        if (t.managed != null) {
+                            ManagedDownloads.open(this@DownloadManagerActivity, t)
+                        } else if (t.category == DownloadCategory.EXTENSION) {
                             installXpiFromTask(t)
                         } else {
                             openDownloadedFile(t)
@@ -362,17 +362,19 @@ class DownloadManagerActivity : AppCompatActivity() {
 
             b.btnDlMore.setOnClickListener { anchor ->
                 val pop = PopupMenu(this@DownloadManagerActivity, anchor)
-                if (t.status == DownloadStatus.COMPLETED) {
+                if (t.status == DownloadStatus.COMPLETED && t.managed != null) {
+                    pop.menu.add(0, 8, 0, if (t.managed.kind == ManagedDownloads.XPI) "管理扩展" else "安装更新")
+                } else if (t.status == DownloadStatus.COMPLETED) {
                     pop.menu.add(0, 1, 0, "打开文件")
                     if (t.category == DownloadCategory.EXTENSION) {
                         pop.menu.add(0, 7, 1, "安装扩展")
                     }
                     pop.menu.add(0, 2, 2, "分享文件")
                 }
-                pop.menu.add(0, 3, 3, "复制下载链接")
+                if (t.url.isNotBlank()) pop.menu.add(0, 3, 3, "复制下载链接")
                 pop.menu.add(0, 4, 4, "任务详情")
-                pop.menu.add(0, 5, 5, "仅删除记录")
-                pop.menu.add(0, 6, 6, "删除记录与本地文件")
+                if (!t.installingExtension) pop.menu.add(0, 5, 5, "仅删除记录")
+                if (t.managed?.kind != ManagedDownloads.XPI) pop.menu.add(0, 6, 6, "删除记录与本地文件")
                 pop.setOnMenuItemClickListener { item ->
                     val engine = (application as NeoApp).downloadEngine
                     when (item.itemId) {
@@ -387,6 +389,7 @@ class DownloadManagerActivity : AppCompatActivity() {
                         5 -> engine.deleteTask(t.id, deleteLocalFile = false)
                         6 -> engine.deleteTask(t.id, deleteLocalFile = true)
                         7 -> installXpiFromTask(t)
+                        8 -> ManagedDownloads.open(this@DownloadManagerActivity, t)
                     }
                     true
                 }

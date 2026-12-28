@@ -1,0 +1,21 @@
+<resources>
+    <string name="reader_view_close">退出阅读模式</string>
+    <string name="reader_view_settings">阅读设置</string>
+    <string name="reader_view_reset">恢复默认</string>
+    <string name="reader_view_minutes">约 %1$d 分钟读完</string>
+    <string name="reader_view_font">字体</string>
+    <string name="reader_view_size">字号</string>
+    <string name="reader_view_spacing">行距</string>
+    <string name="reader_view_width">正文宽度</string>
+    <string name="reader_view_less">减小%1$s</string>
+    <string name="reader_view_more">增大%1$s</string>
+    <string-array name="reader_view_fonts">
+        <item>无衬线</item><item>衬线</item>
+    </string-array>
+    <string-array name="reader_view_themes">
+        <item>跟随系统</item><item>浅色</item><item>纸张</item><item>深色</item>
+    </string-array>
+    <string-array name="reader_view_widths">
+        <item>窄</item><item>标准</item><item>宽</item>
+    </string-array>
+</resources>

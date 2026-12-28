@@ -1,0 +1,7 @@
+<resources>
+    <string name="reader_mode">Reader View</string>
+    <string name="reader_auto_prompt">Suggest Reader View on articles</string>
+    <string name="reader_unavailable">No readable article found on this page</string>
+    <string name="reader_need_plugin">Update the Gecko engine plugin to use Reader View</string>
+    <string name="reader_loading">Preparing article…</string>
+</resources>

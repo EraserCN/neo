@@ -4,25 +4,21 @@
     android:layout_height="wrap_content"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:paddingHorizontal="4dp"
+    android:paddingHorizontal="18dp"
     android:paddingTop="10dp"
     android:paddingBottom="4dp">
-
     <TextView
         android:id="@+id/tvSectionTitle"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_weight="1"
-        android:text="今天 · 下午"
         android:textColor="?attr/neoAccent"
-        android:textSize="12sp"
+        android:textSize="14sp"
         android:textStyle="bold" />
-
     <TextView
         android:id="@+id/tvSectionCount"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="0 条"
         android:textColor="@color/neo_on_surface_muted"
-        android:textSize="11sp" />
+        android:textSize="13sp" />
 </LinearLayout>

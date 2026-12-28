@@ -20,6 +20,7 @@
     <string name="detected_addon">Firefox Add-on Detected</string>
     <string name="addon_install_hint">Tap to download and install into Neo Browser</string>
     <string name="install_addon">Install</string>
+    <string name="update_addon">Update</string>
     <string name="ai_summarize">AI Summary</string>
     <string name="ai_smart">AI Smart</string>
     <string name="find_in_page_hint">Find in page...</string>
@@ -90,8 +91,8 @@
     <string name="ai_auto_prompt">Auto AI Summary Button</string>
     <string name="home_pill_badge">Homepage Engine Pill</string>
     <string name="bottom_glass_opacity">Bottom Bar Glass Opacity</string>
-    <string name="dock_button_scale">Bottom Bar Button Size</string>
-    <string name="top_bar_mode">Dock at Top (Chrome-style)</string>
+    <string name="dock_button_scale">Toolbar button size</string>
+    <string name="top_bar_mode">Show address bar at top</string>
     <string name="app_language">Language</string>
     <string name="lang_system">Follow System</string>
     <string name="lang_zh">简体中文</string>

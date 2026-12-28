@@ -26,8 +26,19 @@ class ChangelogActivity : AppCompatActivity() {
 
     private val releaseHistory = listOf(
         ReleaseNote(
-            version = "v1.0.17",
+            version = "v1.0.18",
             tag = "当前版本",
+            items = listOf(
+                "新增本地阅读模式。可从菜单或长文提示进入，支持调整主题、字体、字号、行距和正文宽度。关闭 AI 后仍可使用",
+                "调整顶部和底部地址栏。标签预览优先显示标题，无标题时显示域名。可在菜单中查看标签页历史，有前进页面时长按“前进”即可查看",
+                "改进书签和历史记录的分组、搜索与清理操作。修复快速切换标签后退出，重启时选中位置可能回退的问题",
+                "改进 Firefox 扩展的商店下载、安装和启用流程。Gecko 用户请同时更新内核插件",
+                "应用更新、内核更新和扩展安装包纳入下载管理，可查看通知、暂停或继续下载"
+            )
+        ),
+        ReleaseNote(
+            version = "v1.0.17",
+            tag = "自动填充与下载管理",
             items = listOf(
                 "修复底栏按钮大小设置重启后被窗口 inset 覆盖重置为 100% 的问题",
                 "双内核新增系统 Autofill 自动填充支持：System WebView 显式开启 IMPORTANT_FOR_AUTOFILL_YES，GeckoView 对接 Autofill.Delegate（兼容 Google / Bitwarden / 1Password 等）",

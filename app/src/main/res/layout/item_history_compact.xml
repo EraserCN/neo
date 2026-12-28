@@ -2,67 +2,63 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_marginVertical="2dp"
-    android:background="@drawable/bg_card"
+    android:background="?attr/selectableItemBackground"
     android:gravity="center_vertical"
-    android:orientation="horizontal"
-    android:paddingHorizontal="12dp"
+    android:minHeight="66dp"
+    android:paddingStart="18dp"
+    android:paddingEnd="4dp"
     android:paddingVertical="7dp">
+
+    <ImageView
+        android:id="@+id/ivSite"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:background="@drawable/library_site_background"
+        android:padding="8dp" />
 
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
+        android:layout_marginStart="14dp"
         android:layout_weight="1"
         android:orientation="vertical">
 
-        <LinearLayout
+        <TextView
+            android:id="@+id/tvItemTitle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <TextView
-                android:id="@+id/tvItemTitle"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="标题"
-                android:textColor="@color/neo_on_surface"
-                android:textSize="13sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/tvItemTime"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:text="14:20"
-                android:textColor="@color/neo_on_surface_muted"
-                android:textSize="10.5sp" />
-        </LinearLayout>
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/neo_on_surface"
+            android:textSize="15sp"
+            android:fontFamily="sans-serif-medium" />
 
         <TextView
             android:id="@+id/tvItemUrl"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="1dp"
+            android:layout_marginTop="2dp"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="https://example.com"
+            android:textDirection="ltr"
             android:textColor="@color/neo_on_surface_muted"
-            android:textSize="10.5sp" />
+            android:textSize="13sp" />
     </LinearLayout>
 
+    <TextView
+        android:id="@+id/tvItemTime"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:fontFeatureSettings="tnum"
+        android:textColor="@color/neo_on_surface_muted"
+        android:textSize="12sp" />
+
     <ImageButton
-        android:id="@+id/btnItemDelete"
-        android:layout_width="28dp"
-        android:layout_height="28dp"
-        android:layout_marginStart="6dp"
+        android:id="@+id/btnMore"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
         android:background="?attr/selectableItemBackgroundBorderless"
-        android:contentDescription="删除"
-        android:padding="5dp"
-        android:scaleType="centerInside"
-        android:src="@drawable/ic_delete" />
+        android:contentDescription="@string/library_actions"
+        android:src="@drawable/ic_more_vert" />
 </LinearLayout>

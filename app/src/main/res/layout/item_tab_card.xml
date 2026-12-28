@@ -6,12 +6,14 @@
     android:layout_margin="6dp"
     android:background="@drawable/bg_card"
     android:orientation="vertical"
-    android:padding="10dp">
+    android:paddingHorizontal="9dp"
+    android:paddingBottom="9dp"
+    android:paddingTop="3dp">
 
-    <!-- Header Row: Badge + Webpage Title + Close Button (No URL shown) -->
+    <!-- Keep the active tab visible without taking title space for a long badge. -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="28dp"
+        android:layout_height="44dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
 
@@ -29,17 +31,12 @@
             android:textSize="9sp"
             android:visibility="gone" />
 
-        <TextView
+        <View
             android:id="@+id/tvTabActiveDot"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginEnd="5dp"
+            android:layout_width="7dp"
+            android:layout_height="7dp"
+            android:layout_marginEnd="6dp"
             android:background="@drawable/bg_badge"
-            android:paddingHorizontal="6dp"
-            android:paddingVertical="2dp"
-            android:text="@string/current_tag"
-            android:textColor="#FFFFFF"
-            android:textSize="9sp"
             android:visibility="gone" />
 
         <TextView
@@ -48,19 +45,21 @@
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:ellipsize="end"
-            android:maxLines="1"
+            android:maxLines="2"
             android:text="@string/new_tab_title"
             android:textColor="@color/neo_on_surface"
             android:textSize="13sp"
-            android:textStyle="bold" />
+            android:fontFamily="sans-serif-medium" />
 
         <ImageButton
             android:id="@+id/btnCloseTab"
-            android:layout_width="26dp"
-            android:layout_height="26dp"
-            android:layout_marginStart="4dp"
+            android:layout_width="40dp"
+            android:layout_height="44dp"
+            android:layout_marginEnd="-6dp"
             android:background="?attr/selectableItemBackgroundBorderless"
-            android:padding="4dp"
+            android:contentDescription="@string/toolbar_close_tab"
+            android:scaleType="fitCenter"
+            android:padding="10dp"
             android:src="@drawable/ic_close" />
     </LinearLayout>
 
@@ -69,7 +68,7 @@
         android:id="@+id/tabThumbFrame"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="2dp"
         android:layout_weight="1"
         android:background="@drawable/bg_pill"
         android:clipToOutline="true">

@@ -65,6 +65,8 @@ import com.neo.browser.NeoApp
 import com.neo.browser.R
 import com.neo.browser.ai.AiSummarizerClient
 import com.neo.browser.browser.BrowserTab
+import com.neo.browser.browser.TabNavigation
+import com.neo.browser.browser.TabSessionSnapshot
 import com.neo.browser.browser.DarkReaderEngine
 import com.neo.browser.browser.DeepAdFilter
 import com.neo.browser.browser.TabCallbacks
@@ -78,7 +80,6 @@ import com.neo.browser.data.SpeedDialItem
 import com.neo.browser.data.TabSessionStore
 import com.neo.browser.data.UserAgentPreset
 import com.neo.browser.data.WeatherClient
-import java.io.File
 import com.neo.browser.databinding.ActivityMainBinding
 import com.neo.browser.databinding.DialogGridMenuBinding
 import com.neo.browser.databinding.DialogNewDownloadBinding
@@ -90,7 +91,10 @@ import com.neo.browser.databinding.ItemTabCardBinding
 import com.neo.browser.download.DownloadFormatter
 import com.neo.browser.download.DownloadStatus
 import com.neo.browser.extensions.BrowserTabHost
-import com.neo.browser.extensions.ExtensionSource
+import com.neo.browser.extensions.XpiInstaller
+import com.neo.browser.download.ManagedDownloads
+import com.neo.browser.browser.NavigationTargets
+import com.neo.browser.engine.GeckoExtensionActions
 import com.neo.browser.extensions.InstalledExtension
 import com.neo.browser.extensions.TabSnapshot
 import com.neo.browser.passkey.CreatePasskeyActivity
@@ -101,6 +105,8 @@ import com.neo.browser.security.AppLockManager
 import com.neo.browser.update.OtaUpdateManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -115,6 +121,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     private lateinit var app: NeoApp
 
     private val tabs = mutableListOf<BrowserTab>()
+    private val tabNavigation = TabNavigation()
+    private lateinit var toolbar: BrowserToolbar
     private val closedTabUrls = ArrayDeque<String>()
     private var activeTabIndex = -1
     private var blockedAdsCount = 0
@@ -124,13 +132,17 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     private var customView: View? = null
     private var customViewExitCallback: (() -> Unit)? = null
 
-    private var pendingAmoXpiUrl: String? = null
-    private var pendingAmoName: String? = null
+    private var amoPage: Pair<Int, String>? = null
+    private var amoRequest: kotlinx.coroutines.Job? = null
+    private var pendingAmoAddon: AmoAddon? = null
+    private var amoDownloading = false
+    private var amoBottomInset = 0
+    private var geckoVersions: Map<String, String>? = null
+    private var geckoRefresh = 0
     private var suggestJob: kotlinx.coroutines.Job? = null
     private var aiSummaryJob: kotlinx.coroutines.Job? = null
     private var aiSummarySession: AiSummarizerClient.CancellableSession? = null
-    private var aiPromptHideJob: kotlinx.coroutines.Job? = null
-    private var lastAiPromptCheckedKey: String? = null
+    private lateinit var articleActions: ArticleActions
     private var isAiStreaming = false
     private var lastAiQuestion: String? = null
     private var weatherLoadJob: kotlinx.coroutines.Job? = null
@@ -145,6 +157,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     private lateinit var backCallback: OnBackPressedCallback
 
     companion object {
+        internal const val ACTION_MANAGE_EXTENSIONS = "com.neo.browser.MANAGE_EXTENSIONS"
         // 暂时屏蔽主页天气与问 AI 功能，改回 true 即可恢复
         private const val HOME_WEATHER_ASK_AI_ENABLED = false
     }
@@ -171,7 +184,9 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     ) { result ->
         val url = result.data?.getStringExtra("open_url")
         if (result.resultCode == RESULT_OK && !url.isNullOrBlank()) {
-            loadInActiveTab(url)
+            if (result.data?.getBooleanExtra("open_in_new_tab", false) == true) {
+                openNewTab(url, currentTab()?.isIncognito == true, switchTo = true, openerId = currentTab()?.id)
+            } else loadInActiveTab(url)
         }
     }
 
@@ -244,6 +259,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     private fun initMainActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        toolbar = BrowserToolbar(binding)
+        articleActions = ArticleActions(this, binding, ::currentTab, ::loadInActiveTab, ::startAiPageSummary)
 
         blockedAdsCount = app.browserRepository.settings.value.blockedAdsTotal
 
@@ -256,6 +273,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
         setupInsets()
         app.extensionManager.tabHost = this
+        unsubscribeExtensions = (app.geckoRuntime as? GeckoExtensionActions)
+            ?.observeExtensionChanges { refreshGeckoExtensions() }
 
         setupStartPage()
         setupBottomBarAndGestures()
@@ -275,9 +294,20 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             }
         }
 
-        handleIncomingIntent(intent)
-        if (tabs.isEmpty()) {
-            restoreSessionOrHome()
+        val incoming = intent?.takeUnless {
+            it.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        }
+        val data = incoming?.data
+        val externalPage = data != null && data.scheme in setOf("http", "https") &&
+            !NavigationTargets.remoteXpi(data.toString(), incoming.type)
+        restoreSessionOrHome(createHomeIfEmpty = !externalPage)
+        sessionReady = true
+        // Capture the restored selection before an incoming intent opens a provisional tab.
+        persistTabSession(flush = false)
+        handleIncomingIntent(incoming)
+        // Configuration changes should not reopen an attachment, import, or external tab.
+        if (data != null || incoming?.action == ACTION_MANAGE_EXTENSIONS) {
+            setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN))
         }
         OtaUpdateManager.scheduleSilentStartupCheck(this) { plan ->
             pendingUpdatePlan = plan
@@ -293,6 +323,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     override fun onResume() {
         super.onResume()
         currentTab()?.setBackgrounded(false)
+        if (::binding.isInitialized) refreshGeckoExtensions()
         checkGeckoPluginUpdate()
     }
 
@@ -324,48 +355,29 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
+        if (intent.action == ACTION_MANAGE_EXTENSIONS) {
+            openUrlActivityLauncher.launch(Intent(this, ExtensionsActivity::class.java))
+            return
+        }
         val data = intent.data ?: return
         val str = data.toString()
-        if (str.endsWith(".xpi", ignoreCase = true) || intent.type == "application/x-xpinstall") {
-            lifecycleScope.launch {
-                try {
-                    val gecko = app.geckoRuntime
-                    if (gecko != null) {
-                        // Gecko 引擎：安装到 GeckoView 原生扩展控制器
-                        val tmpFile = withContext(Dispatchers.IO) {
-                            val out = File(cacheDir, "xpi_${System.currentTimeMillis()}.xpi")
-                            contentResolver.openInputStream(data)?.use { input ->
-                                out.outputStream().use { output -> input.copyTo(output) }
-                            } ?: throw IllegalStateException("无法读取 .xpi 文件")
-                            out
-                        }
-                        gecko.installXpiFile(tmpFile) { ok, msg ->
-                            tmpFile.delete()
-                            runOnUiThread {
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    if (ok) "已安装 Firefox 扩展 (Gecko): ${msg ?: ""}" else "安装失败: ${msg ?: "未知错误"}",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                    } else {
-                        val ext = withContext(Dispatchers.IO) {
-                            contentResolver.openInputStream(data)?.use { stream ->
-                                app.extensionManager.installXpiStream(stream, ExtensionSource.LOCAL_XPI, str)
-                            }
-                        }
-                        if (ext != null) {
-                            Toast.makeText(this@MainActivity, "已安装 Firefox 扩展: ${ext.name}", Toast.LENGTH_LONG)
-                                .show()
-                        }
+        when {
+            NavigationTargets.remoteXpi(str, intent.type) -> onXpiUrlIntercepted(str)
+            data.scheme == "http" || data.scheme == "https" ->
+                openNewTab(str, incognito = false, switchTo = true)
+            data.scheme == "content" || data.scheme == "file" -> {
+                if (data.lastPathSegment?.endsWith(".xpi", true) != true &&
+                    intent.type != "application/x-xpinstall") return
+                lifecycleScope.launch {
+                    try {
+                        val name = XpiInstaller.install(app, data)
+                        refreshGeckoExtensions()
+                        Toast.makeText(this@MainActivity, "已安装到 ${app.activeEngineType.displayName} · $name", Toast.LENGTH_LONG).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(this@MainActivity, "扩展安装失败 · ${e.message}", Toast.LENGTH_LONG).show()
                     }
-                } catch (e: Exception) {
-                    Toast.makeText(this@MainActivity, "安装 .xpi 失败: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             }
-        } else if (str.startsWith("http://") || str.startsWith("https://")) {
-            openNewTab(str, incognito = false, switchTo = true)
         }
     }
 
@@ -373,7 +385,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         EdgeToEdgeHelper.configureSystemBars(this)
         // 允许网页内容绘制到 contentArea 的顶部 padding 区域（状态栏后方），否则负 margin 的部分会被裁剪
         binding.contentArea.clipToPadding = false
-        val horizPad = (12 * resources.displayMetrics.density).toInt()
+        val horizPad = (8 * resources.displayMetrics.density).toInt()
         val bottomPadExtra = (8 * resources.displayMetrics.density).toInt()
         val topPad8 = (8 * resources.displayMetrics.density).toInt()
         ViewCompat.setOnApplyWindowInsetsListener(binding.rootContainer) { _, insets ->
@@ -383,18 +395,21 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             lastStatusBarTop = bars.top
             if (isTopBarMode) {
                 // 顶栏模式：dock 全宽贴边，玻璃面与状态栏完全融合（左右无缝隙）
-                binding.bottomBar.setPadding(0, 0, 0, bottomPadExtra)
+                binding.bottomBar.setPadding(0, 0, 0, 0)
                 applyDockTopInset(bars.top)
             } else {
                 binding.bottomBar.setPadding(
                     bars.left + horizPad,
-                    0,
+                    (6 * resources.displayMetrics.density).toInt(),
                     bars.right + horizPad,
                     imeAndBars.bottom + bottomPadExtra
                 )
                 applyDockTopInset(0)
             }
-            updateWebContentTopMargin()
+            amoBottomInset = imeAndBars.bottom
+            positionToolbarCompanions()
+            updateWebViewport()
+            positionAmoBanner()
             binding.aiSummaryOverlay.setPadding(
                 bars.left,
                 bars.top + topPad8,
@@ -406,7 +421,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 binding.downloadIsland.layoutParams as androidx.constraintlayout.widget.ConstraintLayout.LayoutParams
             val islandGap = (6 * resources.displayMetrics.density).toInt()
             val topMargin = if (isTopBarMode) {
-                binding.bottomBar.height + islandGap
+                binding.bottomBarDock.layoutParams.height + islandGap
             } else {
                 bars.top + islandGap
             }
@@ -425,48 +440,51 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         val scale = if (::app.isInitialized) {
             app.browserRepository.settings.value.dockButtonScalePercent.coerceIn(70, 150) / 100f
         } else 1f
-        val baseH = (56 * d * scale).toInt().coerceAtLeast(1)
+        val baseH = (56 * scale).coerceIn(52f, 82f).times(d).toInt()
         val targetH = if (isTopBarMode) statusBarTop + baseH else baseH
         if (lp.height != targetH) {
             lp.height = targetH
             binding.bottomBarDock.layoutParams = lp
         }
-        val padL = (10 * d).toInt()
-        val padR = (6 * d).toInt()
-        val padTop = if (isTopBarMode) statusBarTop else 0
-        binding.bottomBarDock.setPadding(padL, padTop, padR, 0)
+        val pad = (4 * d).toInt()
+        val left = if (isTopBarMode) binding.contentArea.paddingLeft else 0
+        val right = if (isTopBarMode) binding.contentArea.paddingRight else 0
+        binding.bottomBarDock.setPadding(pad + left, if (isTopBarMode) statusBarTop else 0, pad + right, 0)
     }
 
-    /**
-     * 网页内容顶边位置：
-     * - 顶栏模式 + 顶栏可见：钉在 dock 底边（网页内容不得超过地址栏）；
-     * - 顶栏模式 + 顶栏隐藏：延伸到屏幕顶部（沉浸，顶栏让开的区域显示网页内容）；
-     * - 底栏模式：网页从状态栏下方开始，状态栏区域显示 rootContainer 的实色主题着色
-     *   （与网页 theme-color 一致），不再透明。
-     * 切换时机选在顶栏遮挡/让开之际，避免可见抖动。
-     */
-    private fun updateWebContentTopMargin() {
-        val wcLp = binding.webViewContainer.layoutParams as FrameLayout.LayoutParams
-        val targetMargin = when {
-            // 顶栏模式 + 顶栏可见：网页顶边钉在 dock 底边
-            isTopBarMode && !isBottomBarHidden -> {
-                // bottomBar 顶部内边距为 0，dock 位于 y=0，故 dock 高度即其底边的屏幕 y 坐标
-                val dockH = (binding.bottomBarDock.layoutParams as FrameLayout.LayoutParams).height
-                (dockH - lastStatusBarTop).coerceAtLeast(0)
-            }
-            // 顶栏模式 + 顶栏隐藏：网页延伸到屏幕顶部（沉浸）
-            isTopBarMode -> -lastStatusBarTop
-            // 底栏模式：网页从状态栏下方开始，状态栏区域显示实色主题着色
-            else -> 0
+    // Bottom sheets, find-in-page and contextual prompts stay above the keyboard in either mode.
+    private fun positionToolbarCompanions() {
+        val parent = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
+        val unset = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.UNSET
+        for (view in listOf(binding.findInPageBar, binding.articlePrompt, binding.tvPillQuoteToast)) {
+            val lp = view.layoutParams as androidx.constraintlayout.widget.ConstraintLayout.LayoutParams
+            lp.bottomToTop = if (isTopBarMode) unset else binding.bottomBar.id
+            lp.bottomToBottom = if (isTopBarMode) parent else unset
+            lp.bottomMargin = (8 * resources.displayMetrics.density).toInt() + if (isTopBarMode) amoBottomInset else 0
+            view.layoutParams = lp
         }
-        if (wcLp.topMargin != targetMargin) {
-            wcLp.topMargin = targetMargin
-            binding.webViewContainer.layoutParams = wcLp
+    }
+
+    /** Keep fixed page headers and footers clear of both toolbar positions. */
+    private fun updateWebViewport() {
+        val lp = binding.webViewContainer.layoutParams as FrameLayout.LayoutParams
+        val dockHeight = binding.bottomBarDock.layoutParams.height
+        val visible = !isBottomBarHidden && !inPipMode
+        val top = if (visible && isTopBarMode) (dockHeight - lastStatusBarTop).coerceAtLeast(0) else 0
+        val bottom = if (visible && !isTopBarMode) dockHeight + binding.bottomBar.paddingTop + binding.bottomBar.paddingBottom else amoBottomInset
+        if (lp.topMargin != top || lp.bottomMargin != bottom) {
+            lp.topMargin = top
+            lp.bottomMargin = bottom
+            binding.webViewContainer.layoutParams = lp
         }
     }
 
     /** 底栏 dock 的玻璃背景；顶栏模式下扁平化（全直角、无描边），与状态栏完全融合。 */
     private fun applyDockGlassBackground(matrixEnabled: Boolean) {
+        if (isTopBarMode && !matrixEnabled) {
+            binding.bottomBarDock.setBackgroundColor(ContextCompat.getColor(this, R.color.neo_surface))
+            return
+        }
         binding.bottomBarDock.background = LiquidGlassDrawable(
             this,
             cornerDp = 28f,
@@ -488,6 +506,11 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         val matrix = settings.matrixThemeEnabled
         val isHome = currentTab()?.isHome == true ||
                 binding.startPageOverlay.visibility == View.VISIBLE
+        binding.bottomBar.setBackgroundColor(when {
+            isHome || isTopBarMode -> Color.TRANSPARENT
+            matrix -> MatrixThemeManager.BG_CANVAS
+            else -> ContextCompat.getColor(this, R.color.neo_surface)
+        })
         val webViewEngine = app.activeEngineType == com.neo.browser.engine.EngineType.WEBVIEW
         val useLibraryGlass = !isTopBarMode && !matrix && (isHome || webViewEngine)
         if (useLibraryGlass) {
@@ -529,14 +552,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
      * 库玻璃开启时按背景明暗翻转（亮背景深图标 / 暗背景白图标）。
      */
     private fun applyDockForegroundColors(isOverLight: Boolean?) {
-        val tint = when (isOverLight) {
-            true -> Color.argb(0xE6, 0x14, 0x16, 0x1A)
-            false -> Color.argb(0xE6, 0xFF, 0xFF, 0xFF)
-            null -> ContextCompat.getColor(this, R.color.neo_on_surface)
-        }
-        val list = android.content.res.ColorStateList.valueOf(tint)
-        binding.ivMenuIcon.imageTintList = list
-        binding.btnQuickNewTab.imageTintList = list
+        toolbar.tint(isOverLight, app.browserRepository.settings.value.matrixThemeEnabled)
     }
 
     /** 玻璃背景尺寸同步为 dock 实测大小（dock 高度随顶栏模式/按钮缩放动态变化）。 */
@@ -552,16 +568,14 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         }
     }
 
-    /** 地址栏胶囊的玻璃背景；顶栏模式下同样扁平化，与顶栏融为一体。 */
     private fun applyAddressPillBackground(matrixEnabled: Boolean) {
-        binding.addressBarPill.background = LiquidGlassDrawable(
-            this,
-            cornerDp = 26f,
-            isInnerPill = true,
-            isMatrixTheme = matrixEnabled,
-            opacityPercent = app.browserRepository.settings.value.bottomBarGlassOpacity,
-            flat = isTopBarMode
-        )
+        binding.addressBarPill.background = if (matrixEnabled) {
+            MatrixThemeManager.createHudCardDrawable(this, cornerDp = 14f,
+                fillColor = MatrixThemeManager.BG_PILL, strokeColor = MatrixThemeManager.BORDER_CYAN)
+        } else GradientDrawable().apply {
+            cornerRadius = 32 * resources.displayMetrics.density
+            setColor(ContextCompat.getColor(this@MainActivity, R.color.neo_surface_variant))
+        }
     }
 
     private fun setupStartPage() {
@@ -642,7 +656,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         }
         binding.btnDockExtensions.setOnClickListener {
             HapticHelper.tick(it)
-            openUrlActivityLauncher.launch(Intent(this, ExtensionsActivity::class.java))
+            showQuickExtensionSheet()
         }
         binding.btnDockSettings.setOnClickListener {
             HapticHelper.tick(it)
@@ -660,8 +674,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             // 顶栏模式下把主页内容整体下移，避免被悬浮顶栏遮挡
             val fallbackBarH = (76 * resources.displayMetrics.density).toInt()
             val desiredTopPad = if (isTopBarMode) {
-                (binding.bottomBar.height.takeIf { it > 0 } ?: fallbackBarH) +
-                        (8 * resources.displayMetrics.density).toInt()
+                (binding.bottomBarDock.layoutParams.height - lastStatusBarTop).coerceAtLeast(0)
             } else 0
             if (binding.startPageOverlay.paddingTop != desiredTopPad) {
                 binding.startPageOverlay.setPadding(0, desiredTopPad, 0, 0)
@@ -741,9 +754,24 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             popup.show()
         }
 
+        binding.btnBrowseForward.setOnClickListener {
+            HapticHelper.tick(it)
+            currentTab()?.goForward()
+            syncUiToActiveTab()
+        }
+        binding.btnBrowseForward.setOnLongClickListener {
+            if (currentTab()?.isHome == true) return@setOnLongClickListener false
+            showTabHistoryDialog()
+            true
+        }
+        binding.btnAddressReload.setOnClickListener {
+            val tab = currentTab() ?: return@setOnClickListener
+            HapticHelper.tick(it)
+            if (tab.progress in 1..99) tab.stopLoading() else tab.reload()
+        }
         binding.btnQuickNewTab.setOnClickListener {
             HapticHelper.tick(it)
-            openNewTab(BrowserTab.HOME_URL, incognito = false, switchTo = true)
+            openNewTab(BrowserTab.HOME_URL, incognito = currentTab()?.isIncognito == true, switchTo = true)
         }
 
         binding.btnTabs.setOnClickListener {
@@ -752,21 +780,34 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         }
         binding.btnTabs.setOnLongClickListener {
             HapticHelper.confirm(it)
-            openNewTab(BrowserTab.HOME_URL, incognito = false, switchTo = true)
-            Toast.makeText(this, "已新建标签页", Toast.LENGTH_SHORT).show()
+            openNewTab(BrowserTab.HOME_URL, incognito = currentTab()?.isIncognito == true, switchTo = true)
             true
         }
 
+        binding.btnMenu.setOnLongClickListener { anchor ->
+            HapticHelper.confirm(anchor)
+            android.widget.PopupMenu(this, anchor).apply {
+                menu.add(if (isTopBarMode) R.string.toolbar_move_down else R.string.toolbar_move_up)
+                setOnMenuItemClickListener {
+                    app.browserRepository.updateSettings { it.copy(topBarModeEnabled = !it.topBarModeEnabled) }
+                    true
+                }
+                show()
+            }
+            true
+        }
         binding.btnMenu.setOnClickListener {
             HapticHelper.tick(it)
             showGridMenu()
         }
 
-        // Address bar: tap to search, horizontal swipe to switch tabs, upward swipe for tab switcher
+        binding.addressBarPill.setOnClickListener { openSearchOverlay() }
+        // Swipe toward the page to show tabs, in either toolbar position.
         val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
         var downX = 0f
         var downY = 0f
         var handledGesture = false
+        var moved = false
         val longPressRunnable = Runnable {
             if (!handledGesture && app.browserRepository.settings.value.circleToSearchEnabled) {
                 handledGesture = true
@@ -785,8 +826,9 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     downX = ev.rawX
                     downY = ev.rawY
                     handledGesture = false
+                    moved = false
                     binding.addressBarPill.animate()
-                        .scaleX(0.94f).scaleY(0.94f)
+                        .scaleX(0.985f).scaleY(0.985f)
                         .setDuration(140)
                         .start()
                     binding.addressBarPill.removeCallbacks(longPressRunnable)
@@ -801,7 +843,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     if (!handledGesture) {
                         val dx = ev.rawX - downX
                         val dy = ev.rawY - downY
-                        if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
+                        if (!moved && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
+                            moved = true
                             binding.addressBarPill.removeCallbacks(longPressRunnable)
                             binding.addressBarPill.animate().scaleX(1f).scaleY(1f).setDuration(150).start()
                         }
@@ -814,7 +857,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                                 HapticHelper.tick(binding.addressBarPill)
                                 switchToTab(activeTabIndex - 1)
                             }
-                        } else if (dy < -touchSlop * 3 && abs(dy) > abs(dx) * 1.5f) {
+                        } else if ((if (isTopBarMode) dy else -dy) > touchSlop * 3 && abs(dy) > abs(dx) * 1.5f) {
                             handledGesture = true
                             HapticHelper.confirm(binding.addressBarPill)
                             showTabSwitcher()
@@ -830,9 +873,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                         .setDuration(220)
                         .setInterpolator(android.view.animation.OvershootInterpolator(2.2f))
                         .start()
-                    if (!handledGesture) {
-                        openSearchOverlay()
-                    }
+                    if (!handledGesture && !moved) binding.addressBarPill.performClick()
                     true
                 }
 
@@ -877,7 +918,11 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 val txt = s?.toString().orEmpty()
                 binding.btnClearInput.visibility = if (txt.isEmpty()) View.GONE else View.VISIBLE
-                binding.btnSearchGo.text = if (txt.isBlank()) "取消" else if (looksLikeUrl(txt)) "访问" else "搜索"
+                binding.btnSearchGo.setText(when {
+                    txt.isBlank() -> R.string.cancel
+                    isExplicitAddress(txt) || looksLikeUrl(txt) -> R.string.toolbar_visit
+                    else -> R.string.toolbar_search
+                })
                 applySmartAddressTextSize(txt)
                 updateSuggestions(txt)
             }
@@ -925,6 +970,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     }
 
     private fun openSearchOverlay(prefill: String? = null) {
+        articleActions.hidePrompt()
         val tab = currentTab()
         val initial = prefill ?: if (tab != null && !tab.isHome) tab.currentUrl else ""
         binding.etSearchInput.setText(initial)
@@ -961,6 +1007,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         imm.hideSoftInputFromWindow(binding.etSearchInput.windowToken, 0)
         binding.searchOverlay.visibility = View.GONE
         binding.bottomBar.visibility = View.VISIBLE
+        updateWebViewport()
         updateBackCallbackState()
     }
 
@@ -985,7 +1032,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         suggestionAdapter.submit(localList)
 
         suggestJob?.cancel()
-        if (q.isEmpty() || q.startsWith("http://") || q.startsWith("https://") || q.startsWith("neo://")) {
+        if (q.isEmpty() || isExplicitAddress(q) || looksLikeUrl(q) || currentTab()?.isIncognito == true) {
             return
         }
 
@@ -1014,16 +1061,16 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         if (q.isNotEmpty()) {
             val engine = SearchEngine.fromId(app.browserRepository.settings.value.searchEngineId)
             val targetUrl = resolveUserInputToUrl(q)
-            val label = if (q.startsWith("http") || looksLikeUrl(q)) {
-                "访问网址: $targetUrl"
+            val label = if (isExplicitAddress(q) || looksLikeUrl(q)) {
+                targetUrl
             } else {
-                "使用 ${engine.displayName} 搜索: $q"
+                getString(R.string.toolbar_search_with, engine.displayName, q)
             }
             list.add(SuggestionRow(label, targetUrl, SuggestionKind.DIRECT_ACTION, queryText = q))
         }
 
         val bookmarks = app.browserRepository.bookmarks.value
-        val history = app.browserRepository.history.value
+        val history = if (currentTab()?.isIncognito == true) emptyList() else app.browserRepository.history.value
 
         bookmarks.filter {
             q.isEmpty() || it.title.contains(q, true) || it.url.contains(q, true)
@@ -1078,8 +1125,11 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         loadInActiveTab(targetUrl)
     }
 
+    private fun isExplicitAddress(input: String) = input.startsWith("http://", true) ||
+        input.startsWith("https://", true) || input.startsWith("neo://", true)
+
     private fun resolveUserInputToUrl(input: String): String {
-        if (input.startsWith("http://") || input.startsWith("https://") || input.startsWith("neo://")) {
+        if (isExplicitAddress(input)) {
             return input
         }
         if (looksLikeUrl(input)) {
@@ -1154,14 +1204,30 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     }
 
     private fun setupAmoBanner() {
+        binding.bottomBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            positionAmoBanner()
+        }
+        binding.bottomBar.animate().setUpdateListener { positionAmoBanner() }
         binding.btnAmoDismiss.setOnClickListener {
+            amoRequest?.cancel()
+            pendingAmoAddon = null
             binding.amoInstallBanner.visibility = View.GONE
         }
         binding.btnAmoInstall.setOnClickListener {
-            val url = pendingAmoXpiUrl ?: return@setOnClickListener
+            val addon = pendingAmoAddon ?: return@setOnClickListener
             binding.amoInstallBanner.visibility = View.GONE
-            downloadAndInstallXpi(url, pendingAmoName)
+            downloadAndInstallXpi(addon.xpiUrl, addon.name)
         }
+    }
+
+    private fun positionAmoBanner() {
+        val bar = binding.bottomBar
+        val occupied = if (isTopBarMode || bar.visibility != View.VISIBLE ||
+            (isBottomBarHidden && bar.alpha == 0f)
+        ) 0f else bar.height - bar.translationY
+        // contentArea already accounts for the side insets. The measured dock includes
+        // its bottom padding, so count the navigation bar / IME only once.
+        binding.amoInstallBanner.translationY = -maxOf(amoBottomInset.toFloat(), occupied)
     }
 
     private fun setupAiSummaryOverlay() {
@@ -1176,10 +1242,6 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         binding.btnAiCopy.setOnClickListener {
             val txt = binding.tvAiOutput.text?.toString().orEmpty()
             if (txt.isNotBlank()) copyToClipboard(txt)
-        }
-        binding.btnAiFloatingPrompt.setOnClickListener {
-            hideFloatingAiPrompt()
-            currentTab()?.takeIf { !it.isHome }?.let { startAiPageSummary(it) }
         }
         binding.btnAiStopOrRetry.setOnClickListener {
             if (isAiStreaming) {
@@ -1278,6 +1340,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         binding.svAiOutput.layoutParams = binding.svAiOutput.layoutParams.apply {
             height = (rootH * 0.22f).toInt()
         }
+        articleActions.hidePrompt()
         binding.aiSummaryOverlay.visibility = View.VISIBLE
         binding.btnAiModelChip.text = model
         binding.tvAiOutput.text = ""
@@ -1343,6 +1406,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         binding.svAiOutput.layoutParams = binding.svAiOutput.layoutParams.apply {
             height = initialScrollH
         }
+        articleActions.hidePrompt()
         binding.aiSummaryOverlay.visibility = View.VISIBLE
         binding.btnAiModelChip.text = model
         binding.tvAiOutput.text = ""
@@ -1492,13 +1556,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         val searchVisible = homeVisible &&
                 binding.startSearchBox.getGlobalVisibleRect(rect) &&
                 rect.height() * 2 > binding.startSearchBox.height
-        if (searchVisible) {
-            binding.addressBarPill.visibility = View.GONE
-            binding.homeDockActions.visibility = View.VISIBLE
-        } else {
-            binding.addressBarPill.visibility = View.VISIBLE
-            binding.homeDockActions.visibility = View.GONE
-        }
+        toolbar.showShortcuts(searchVisible)
     }
 
     private fun adjustAiScrollHeight() {
@@ -1512,29 +1570,6 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             lp.height = targetH
             binding.svAiOutput.layoutParams = lp
         }
-    }
-
-    private fun showFloatingAiPrompt(tab: BrowserTab) {
-        aiPromptHideJob?.cancel()
-        binding.btnAiFloatingPrompt.visibility = View.VISIBLE
-        binding.btnAiFloatingPrompt.alpha = 0f
-        binding.btnAiFloatingPrompt.animate().alpha(1f).setDuration(220).start()
-        aiPromptHideJob = lifecycleScope.launch {
-            kotlinx.coroutines.delay(10_000L)
-            if (binding.btnAiFloatingPrompt.visibility == View.VISIBLE) {
-                binding.btnAiFloatingPrompt.animate()
-                    .alpha(0f)
-                    .setDuration(220)
-                    .withEndAction { binding.btnAiFloatingPrompt.visibility = View.GONE }
-                    .start()
-            }
-        }
-    }
-
-    private fun hideFloatingAiPrompt() {
-        aiPromptHideJob?.cancel()
-        aiPromptHideJob = null
-        binding.btnAiFloatingPrompt.visibility = View.GONE
     }
 
     private fun interruptAiSummary() {
@@ -1564,10 +1599,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         backCallback = object : OnBackPressedCallback(false) {
             override fun handleOnBackProgressed(backEvent: androidx.activity.BackEventCompat) {
                 val p = backEvent.progress
-                if (binding.aiSummaryOverlay.visibility == View.VISIBLE) {
-                    closeAiSummaryOverlay()
-                    return
-                }
+                if (binding.aiSummaryOverlay.visibility == View.VISIBLE || customView != null) return
                 if (binding.searchOverlay.visibility == View.VISIBLE) {
                     val s = 1f - 0.05f * p
                     binding.searchOverlay.scaleX = s
@@ -1602,19 +1634,28 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     binding.btnFindClose.performClick()
                     return
                 }
-                val tab = currentTab()
-                if (tab != null && tab.goBack()) {
-                    syncUiToActiveTab()
-                    return
-                }
-                if (tabs.size > 1 && tab != null) {
-                    closeTab(tab.id)
-                    return
-                }
+                navigateBack()
             }
         }
         onBackPressedDispatcher.addCallback(this, backCallback)
         updateBackCallbackState()
+    }
+
+    /** System back and the left-edge gesture unwind the same stack. */
+    private fun navigateBack() {
+        if (binding.findInPageBar.visibility == View.VISIBLE) {
+            binding.btnFindClose.performClick()
+            return
+        }
+        val tab = currentTab() ?: return
+        setBottomBarVisible(true)
+        when {
+            !tab.isHome && tab.surface.canGoBack() -> tab.goBack()
+            tabNavigation.openerOf(tab.id) != null -> closeTab(tab.id)
+            !tab.isHome -> tab.goHome()
+            tabs.size > 1 -> closeTab(tab.id)
+        }
+        syncUiToActiveTab()
     }
 
     private fun resetPredictiveBackTransform() {
@@ -1632,7 +1673,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 binding.aiSummaryOverlay.visibility == View.VISIBLE ||
                 binding.searchOverlay.visibility == View.VISIBLE ||
                 binding.findInPageBar.visibility == View.VISIBLE ||
-                (tab != null && (!tab.isHome || tab.canGoBack)) ||
+                (tab != null && !tab.isHome) ||
                 tabs.size > 1
         backCallback.isEnabled = canHandleInApp
     }
@@ -1643,48 +1684,20 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         val pct = settings.dockButtonScalePercent.coerceIn(70, 150)
         if (pct == lastDockButtonScalePercent) return
         lastDockButtonScalePercent = pct
-        val scale = pct / 100f
-        val density = resources.displayMetrics.density
-        fun dp(base: Int) = (base * density * scale).toInt().coerceAtLeast(1)
-
-        fun scaleHeight(view: View, base: Int) {
-            val lp = view.layoutParams ?: return
-            val target = dp(base)
-            if (lp.height != target) {
-                lp.height = target
-                view.layoutParams = lp
-            }
-        }
-
-        fun scaleWidthHeight(view: View, baseW: Int, baseH: Int) {
-            val lp = view.layoutParams ?: return
-            val tw = dp(baseW)
-            val th = dp(baseH)
-            if (lp.width != tw || lp.height != th) {
-                lp.width = tw
-                lp.height = th
-                view.layoutParams = lp
-            }
-        }
-
-        scaleHeight(binding.bottomBarDock, 56)
-        scaleHeight(binding.homeDockActions, 40)
-        scaleHeight(binding.btnDockBookmarks, 36)
-        scaleHeight(binding.btnDockDownloads, 36)
-        scaleHeight(binding.btnDockExtensions, 36)
-        scaleHeight(binding.btnDockSettings, 36)
-        scaleHeight(binding.addressBarPill, 40)
-        scaleWidthHeight(binding.btnQuickNewTab, 34, 34)
-        scaleWidthHeight(binding.btnTabs, 51, 51)
-        scaleWidthHeight(binding.tvTabCount, 32, 32)
-        scaleWidthHeight(binding.btnMenu, 30, 34)
-        scaleWidthHeight(binding.ivMenuIcon, 18, 18)
+        toolbar.applyScale(pct)
         applyDockTopInset(lastStatusBarTop)
+        updateWebViewport()
     }
 
     private fun applyTopBarMode(settings: BrowserSettings) {
         if (settings.topBarModeEnabled == isTopBarMode) return
         isTopBarMode = settings.topBarModeEnabled
+        // Editing should start where the user tapped, without jumping to the opposite edge.
+        with(binding) {
+            val rows = listOf(searchBottomRow, searchEngineStrip, clipboardBanner, rvSuggestions)
+            rows.forEach { searchOverlay.removeView(it) }
+            (if (isTopBarMode) rows else rows.asReversed()).forEach { searchOverlay.addView(it) }
+        }
         val lp = binding.bottomBar.layoutParams as androidx.constraintlayout.widget.ConstraintLayout.LayoutParams
         if (isTopBarMode) {
             lp.topToTop = androidx.constraintlayout.widget.ConstraintLayout.LayoutParams.PARENT_ID
@@ -1698,6 +1711,9 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         binding.bottomBar.translationY = 0f
         binding.bottomBar.alpha = 1f
         isBottomBarHidden = false
+        positionToolbarCompanions()
+        updateStatusBarThemeColor(currentTab()?.themeColor ?: 0)
+        positionAmoBanner()
         updateDockGlassMode()
         applyAddressPillBackground(settings.matrixThemeEnabled)
         binding.rootContainer.requestApplyInsets()
@@ -1774,42 +1790,29 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         val iconTint = android.content.res.ColorStateList.valueOf(
             if (enabled) MatrixThemeManager.TEXT_PRIMARY else onSurface
         )
-        binding.btnQuickNewTab.imageTintList = iconTint
         binding.btnVideoPlayPause.imageTintList = iconTint
-        binding.ivMenuIcon.imageTintList = android.content.res.ColorStateList.valueOf(
-            if (enabled) MatrixThemeManager.ACCENT_CYAN else onSurface
-        )
-        binding.tvTabCount.setTextColor(if (enabled) MatrixThemeManager.ACCENT_CYAN else onSurface)
-        if (enabled) {
-            binding.tvTabCount.background = MatrixThemeManager.createHudCardDrawable(
-                this,
-                cornerDp = 11f,
-                fillColor = MatrixThemeManager.BG_PILL,
-                strokeColor = MatrixThemeManager.BORDER_CYAN
-            )
-        } else {
-            binding.tvTabCount.background = ContextCompat.getDrawable(this, R.drawable.bg_pill)
-        }
-        val progressColor = ThemeAccentHelper.progressBarColor(this, app)
-        binding.viewAddressProgress.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = 26f * resources.displayMetrics.density
-            setColor(progressColor)
-        }
+        toolbar.tint(null, enabled)
+        binding.viewAddressProgress.setBackgroundColor(ThemeAccentHelper.resolveAccentColor(this, app))
 
         binding.searchOverlay.setBackgroundColor(if (enabled) MatrixThemeManager.BG_CANVAS else surface)
         binding.etSearchInput.setTextColor(if (enabled) MatrixThemeManager.TEXT_PRIMARY else onSurface)
         binding.etSearchInput.setHintTextColor(if (enabled) MatrixThemeManager.TEXT_SECONDARY else onMuted)
 
-        // Floating AI prompt, AI Siri card, Find bar & AMO banner
+        // Article prompt, AI Siri card, Find bar & AMO banner
         MatrixThemeManager.applyCardColors(
-            binding.btnAiFloatingPrompt,
+            binding.articlePrompt,
             enabled,
             R.drawable.bg_capsule_dock,
             cornerDp = 20f,
             strokeColor = MatrixThemeManager.BORDER_CYAN
         )
-        binding.tvAiFloatingLabel.setTextColor(if (enabled) MatrixThemeManager.ACCENT_CYAN else onSurface)
+        val promptTint = if (enabled) MatrixThemeManager.ACCENT_CYAN else onSurface
+        listOf(binding.btnReaderFloatingPrompt, binding.btnAiFloatingPrompt).forEach {
+            it.setTextColor(promptTint)
+            androidx.core.widget.TextViewCompat.setCompoundDrawableTintList(
+                it, android.content.res.ColorStateList.valueOf(promptTint)
+            )
+        }
 
         MatrixThemeManager.applyCardColors(
             binding.aiCardSurface,
@@ -1902,10 +1905,11 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 }
             }
         }
-        lifecycleScope.launch {
+        if (app.geckoRuntime == null) lifecycleScope.launch {
             app.extensionManager.extensions.collectLatest { exts ->
                 val enabledCount = exts.count { it.enabled }
                 binding.tvStartExtCount.text = "已启用 $enabledCount 个"
+                renderAmoBanner()
             }
         }
         lifecycleScope.launch {
@@ -1923,9 +1927,13 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     val speedText = if (primary.status == DownloadStatus.RUNNING && primary.speedBytesPerSec > 0) {
                         " · ${DownloadFormatter.formatSpeed(primary.speedBytesPerSec)}"
                     } else ""
-                    binding.tvDownloadIslandText.text =
-                        "${primary.fileName} ${primary.progressPercent}%$speedText"
-                    binding.pgDownloadIsland.isIndeterminate = primary.totalBytes <= 0L
+                    val status = when {
+                        primary.installingExtension -> "正在安装扩展"
+                        primary.totalBytes <= 0 -> DownloadFormatter.formatBytes(primary.downloadedBytes)
+                        else -> "${primary.progressPercent}%"
+                    }
+                    binding.tvDownloadIslandText.text = "${primary.fileName} $status$speedText"
+                    binding.pgDownloadIsland.isIndeterminate = primary.totalBytes <= 0L || primary.installingExtension
                     if (!binding.pgDownloadIsland.isIndeterminate) {
                         binding.pgDownloadIsland.progress = primary.progressPercent
                     }
@@ -1935,7 +1943,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
                 // 下载完成后立刻跳转到下载菜单（仅限 Neo 前台时）
                 val completedIds = tasks
-                    .filter { it.status == DownloadStatus.COMPLETED }
+                    .filter { it.managed == null && it.status == DownloadStatus.COMPLETED }
                     .map { it.id }
                     .toSet()
                 if (downloadObserverReady) {
@@ -1961,7 +1969,10 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     private fun currentTab(): BrowserTab? =
         tabs.getOrNull(activeTabIndex)
 
-    private fun openNewTab(url: String, incognito: Boolean, switchTo: Boolean): BrowserTab {
+    private fun openNewTab(
+        url: String, incognito: Boolean, switchTo: Boolean,
+        restoring: Boolean = false, openerId: Int? = null
+    ): BrowserTab {
         val tab = BrowserTab(
             context = this,
             isIncognito = incognito,
@@ -1972,6 +1983,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         tab.applySettings(app.browserRepository.settings.value)
         attachEdgeSwipeAndContextMenu(tab)
         tabs.add(tab)
+        tabNavigation.open(tab.id, incognito, openerId)
 
         // Fenix 式：新建标签不立即挂视图，由 switchToTab 的 ensureSurfaceAttached
         // 按需挂载（活动标签挂载，后台标签保持 detach）。
@@ -1982,7 +1994,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         }
 
         if (url != BrowserTab.HOME_URL) {
-            tab.loadUrl(url)
+            tab.loadUrl(url, restoring)
         } else {
             tab.goHome()
         }
@@ -1992,12 +2004,16 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     private fun switchToTab(index: Int) {
         if (index !in tabs.indices) return
+        articleActions.reset()
         if (customView != null) onHideCustomView()
         if (::binding.isInitialized) setVideoBarVisible(false)
-        scheduleTabSessionSave()
         currentTab()?.refreshThumbnail()
         activeTabIndex = index
+        scheduleTabSessionSave()
         val active = tabs[index]
+        tabNavigation.select(active.id)
+        setBottomBarVisible(true)
+        checkAmoPageForAddon(active)
         active.lastActiveAtMs = System.currentTimeMillis()
         wakeTabIfNeeded(active)
         tabs.forEachIndexed { i, tab ->
@@ -2062,7 +2078,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     private fun loadInActiveTab(url: String) {
         val tab = currentTab() ?: openNewTab(url, incognito = false, switchTo = true)
-        binding.amoInstallBanner.visibility = View.GONE
+        resetAmoBanner()
         // Auto-apply Firefox Android UA on addons.mozilla.org so AMO enables extension download
         if (url.contains("addons.mozilla.org", ignoreCase = true)) {
             tab.applySettings(
@@ -2079,16 +2095,17 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     private fun setBottomBarVisible(visible: Boolean) {
         if (binding.searchOverlay.visibility == View.VISIBLE) return
+        if (!visible && binding.findInPageBar.visibility == View.VISIBLE) return
         if (visible && isBottomBarHidden) {
             isBottomBarHidden = false
             binding.bottomBar.animate().translationY(0f).alpha(1f).setDuration(180).withEndAction {
                 // 顶栏完全就位后立刻把网页内容收回到顶栏下方；收回发生在顶栏遮挡之下，无可见抖动
-                if (!isBottomBarHidden) updateWebContentTopMargin()
+                if (!isBottomBarHidden) updateWebViewport()
             }.start()
         } else if (!visible && !isBottomBarHidden) {
             isBottomBarHidden = true
-            // 顶栏隐藏时网页内容立即延伸到屏幕顶部（沉浸/透明）；延伸发生在顶栏遮挡之下，无可见抖动
-            updateWebContentTopMargin()
+            // Expand the viewport under the departing toolbar.
+            updateWebViewport()
             val dist = binding.bottomBar.height.takeIf { it > 0 }?.toFloat() ?: 220f
             val hideDir = if (isTopBarMode) -dist else dist
             binding.bottomBar.animate().translationY(hideDir).alpha(0f).setDuration(180).start()
@@ -2106,19 +2123,17 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             tab.surfaceView.visibility = View.GONE
             binding.viewAddressProgress.visibility = View.GONE
             setVideoBarVisible(false)
-            binding.tvAddressTitle.text =
-                if (tab.isIncognito) getString(R.string.home_incognito_title) else getString(R.string.search_hint)
         } else {
             binding.startPageOverlay.visibility = View.GONE
             tab.surfaceView.visibility = if (tab.isSurfaceReadyForDisplay) View.VISIBLE else View.INVISIBLE
-            binding.tvAddressTitle.text = tab.title.ifBlank { tab.currentUrl }
         }
+        toolbar.bind(tab)
 
         binding.tvStartIncognitoBadge.visibility = if (tab.isIncognito) View.VISIBLE else View.GONE
         binding.tvStartAdCount.visibility = if (tab.isHome) View.VISIBLE else View.GONE
         binding.tvStartAdCount.text = getString(R.string.blocked_ads_fmt, blockedAdsCount)
-        binding.startSearchBox.post { updateHomeDockSwap() }
-        binding.btnQuickNewTab.visibility = if (tab.isHome) View.GONE else View.VISIBLE
+        if (tab.isHome) binding.startSearchBox.post { updateHomeDockSwap() }
+        updateHomeDockSwap()
 
         if (tab.isHome && HOME_WEATHER_ASK_AI_ENABLED) {
             binding.homeInfoRow.visibility = View.VISIBLE
@@ -2142,9 +2157,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             binding.homeUpdateBanner.visibility = View.GONE
         }
 
-        if (!settings.aiGlobalEnabled) {
-            binding.btnAiFloatingPrompt.visibility = View.GONE
-        }
+        articleActions.refresh()
 
         updateBackCallbackState()
         updateMatrixGlitchState()
@@ -2152,7 +2165,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     }
 
     private fun updateTabBadge() {
-        binding.tvTabCount.text = tabs.size.toString()
+        toolbar.count(tabs.size)
     }
 
     // --- Edge Swipe & Long Press Context Menu ---
@@ -2165,15 +2178,24 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         var startY = 0f
         var edgeMode = 0 // 0=none, 1=left(back), 2=right(forward)
 
+        val revealThreshold = 10 * resources.displayMetrics.density
+        val hideThreshold = 24 * resources.displayMetrics.density
+        var travel = 0
         tab.surface.setOnScrollChangeListener { scrollY, oldScrollY ->
             if (currentTab()?.id != tab.id || tab.isHome) return@setOnScrollChangeListener
             binding.matrixCrtOverlay.notifyScrolling()
-            if (scrollY <= 16) {
-                setBottomBarVisible(true)
-            } else if (scrollY - oldScrollY > 18) {
-                setBottomBarVisible(false)
-            } else if (oldScrollY - scrollY > 18) {
-                setBottomBarVisible(true)
+            val delta = scrollY - oldScrollY
+            if ((delta > 0 && travel < 0) || (delta < 0 && travel > 0)) travel = 0
+            travel += delta
+            when {
+                scrollY <= revealThreshold || travel <= -revealThreshold -> {
+                    travel = 0
+                    setBottomBarVisible(true)
+                }
+                scrollY >= hideThreshold && travel >= hideThreshold -> {
+                    travel = 0
+                    setBottomBarVisible(false)
+                }
             }
         }
 
@@ -2186,7 +2208,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     startY = ev.rawY
                     edgeMode = when {
                         startX <= edgePx -> 1
-                        startX >= w - edgePx -> 2
+                        startX >= w - edgePx && tab.canGoForward -> 2
                         else -> 0
                     }
                     false
@@ -2224,8 +2246,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     val triggered = if (ev.actionMasked == MotionEvent.ACTION_UP) {
                         if (edgeMode == 1 && dx > triggerPx) {
                             HapticHelper.confirm(tab.surfaceView)
-                            tab.goBack()
-                            syncUiToActiveTab()
+                            navigateBack()
                             true
                         } else if (edgeMode == 2 && -dx > triggerPx) {
                             HapticHelper.confirm(tab.surfaceView)
@@ -2253,8 +2274,8 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
         val options = mutableListOf<Pair<String, () -> Unit>>()
         if (isLink && url != null) {
-            options.add(getString(R.string.ctx_open_new_tab) to { openNewTab(url, tab.isIncognito, switchTo = true) })
-            options.add(getString(R.string.ctx_open_bg_tab) to { openNewTab(url, tab.isIncognito, switchTo = false) })
+            options.add(getString(R.string.ctx_open_new_tab) to { openNewTab(url, tab.isIncognito, switchTo = true, openerId = tab.id) })
+            options.add(getString(R.string.ctx_open_bg_tab) to { openNewTab(url, tab.isIncognito, switchTo = false, openerId = tab.id) })
             options.add(getString(R.string.ctx_copy_link) to { copyToClipboard(url) })
             options.add(getString(R.string.ctx_download_link) to {
                 showNewDownloadDialog(
@@ -2311,7 +2332,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         fun updateSheetListHeight() {
             val rows = ((tabs.size + 1) / 2).coerceAtLeast(1)
             val rowH = (194 * d).toInt()
-            val maxRvH = (screenH * 0.68f).toInt()
+            val maxRvH = minOf((screenH * 0.68f).toInt(), screenH - (182 * d).toInt()).coerceAtLeast((60 * d).toInt())
             val targetRvH = (rows * rowH).coerceAtMost(maxRvH)
             val lp = b.rvTabs.layoutParams
             if (lp.height != targetRvH) {
@@ -2325,7 +2346,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             b.tvTabsHeader.setTextColor(MatrixThemeManager.TEXT_PRIMARY)
         } else {
             b.btnRestoreClosedTab.setTextColor(accent)
-            b.btnCloseAllTabs.setTextColor(accent)
+            b.btnCloseAllTabs.setTextColor(ContextCompat.getColor(this, R.color.neo_danger))
             b.btnNewNormalTab.backgroundTintList = android.content.res.ColorStateList.valueOf(accent)
         }
 
@@ -2340,17 +2361,16 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 val t = tabs[position]
                 val cb = holder.b
                 val isActive = (position == activeTabIndex)
-                val pageName = t.title.takeIf { it.isNotBlank() }
-                    ?: if (t.isHome) getString(R.string.tab_fallback_home) else getString(R.string.tab_fallback_page)
-                cb.tvTabTitle.text = pageName
+                cb.tvTabTitle.text = if (t.isHome && t.sessionUrl == BrowserTab.HOME_URL) {
+                    t.title.ifBlank { getString(R.string.tab_fallback_home) }
+                } else {
+                    tabCardLabel(if (t.isHome) "" else t.title,
+                        if (t.isHome) t.sessionUrl else t.currentUrl, getString(R.string.tab_fallback_page))
+                }
+                cb.root.isSelected = isActive
                 cb.tvTabTypeBadge.visibility = if (t.isIncognito) View.VISIBLE else View.GONE
                 cb.tvTabActiveDot.visibility = if (isActive && !t.isIncognito) View.VISIBLE else View.GONE
-                if (!matrixEnabled) {
-                    cb.tvTabActiveDot.backgroundTintList = android.content.res.ColorStateList.valueOf(accent)
-                    if (isActive && !t.isIncognito) {
-                        (cb.root as? com.google.android.material.card.MaterialCardView)?.strokeColor = accent
-                    }
-                }
+                cb.tvTabActiveDot.backgroundTintList = android.content.res.ColorStateList.valueOf(accent)
 
                 if (matrixEnabled) {
                     MatrixThemeManager.applyCardColors(
@@ -2373,15 +2393,14 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                         strokeColor = MatrixThemeManager.BORDER_CARD
                     )
                 } else {
-                    cb.tabCardRoot.setBackgroundResource(
-                        if (isActive) R.drawable.bg_tab_card_active else R.drawable.bg_card
-                    )
-                    cb.tvTabTitle.setTextColor(
-                        ContextCompat.getColor(
-                            this@MainActivity,
-                            if (isActive) R.color.neo_primary else R.color.neo_on_surface
-                        )
-                    )
+                    if (isActive) {
+                        cb.tabCardRoot.background = GradientDrawable().apply {
+                            cornerRadius = 20f * d
+                            setColor(ContextCompat.getColor(this@MainActivity, R.color.neo_surface_card))
+                            setStroke((1.5f * d).toInt(), accent)
+                        }
+                    } else cb.tabCardRoot.setBackgroundResource(R.drawable.bg_card)
+                    cb.tvTabTitle.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.neo_on_surface))
                 }
 
                 val thumb = t.getOrRestoreThumbnail()
@@ -2409,7 +2428,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 }
                 cb.btnCloseTab.setOnClickListener {
                     val curPos = holder.bindingAdapterPosition
-                    val targetTab = tabs.getOrNull(curPos) ?: t
+                    val targetTab = tabs.getOrNull(curPos) ?: return@setOnClickListener
                     HapticHelper.tick(it)
                     closeTab(targetTab.id)
                     if (tabs.isEmpty()) {
@@ -2427,6 +2446,9 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         b.tvTabsHeader.text = getString(R.string.tabs_header_fmt, tabs.size)
         b.rvTabs.layoutManager = GridLayoutManager(this, 2)
         b.rvTabs.adapter = tabAdapter
+        if (activeTabIndex >= 0) {
+            (b.rvTabs.layoutManager as GridLayoutManager).scrollToPositionWithOffset(activeTabIndex, 0)
+        }
         b.btnRestoreClosedTab.visibility = if (closedTabUrls.isNotEmpty()) View.VISIBLE else View.GONE
         updateSheetListHeight()
 
@@ -2468,6 +2490,10 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 val targetTab = tabs[pos]
                 HapticHelper.tick(viewHolder.itemView)
                 closeTab(targetTab.id)
+                if (tabs.isEmpty()) {
+                    dialog.dismiss()
+                    return
+                }
                 b.tvTabsHeader.text = getString(R.string.tabs_header_fmt, tabs.size)
                 b.btnRestoreClosedTab.visibility = if (closedTabUrls.isNotEmpty()) View.VISIBLE else View.GONE
                 updateSheetListHeight()
@@ -2484,18 +2510,29 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             dialog.dismiss()
         }
 
-        b.btnCloseAllTabs.setOnClickListener {
+        fun closeAllTabs() {
+            // A confirmed close-all must survive an immediate process exit.
+            TabSessionStore.clear(this@MainActivity)
             tabs.toList().forEach {
-                if (!it.isHome) closedTabUrls.addLast(it.currentUrl)
+                if (!it.isHome && !it.isIncognito) closedTabUrls.addLast(it.currentUrl)
                 binding.webViewContainer.removeView(it.surfaceView)
                 it.destroy()
             }
             tabs.clear()
+            tabNavigation.clear()
             activeTabIndex = -1
             openNewTab(BrowserTab.HOME_URL, incognito = false, switchTo = true)
             dialog.dismiss()
         }
 
+        b.btnCloseAllTabs.setOnClickListener {
+            MaterialAlertDialogBuilder(this)
+                .setTitle(getString(R.string.toolbar_close_all_confirm, tabs.size))
+                .apply { if (tabs.any { it.isIncognito }) setMessage(R.string.toolbar_close_all_message) }
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.close_all) { _, _ -> closeAllTabs() }
+                .show()
+        }
         b.btnNewNormalTab.setOnClickListener {
             openNewTab(BrowserTab.HOME_URL, incognito = false, switchTo = true)
             dialog.dismiss()
@@ -2604,7 +2641,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         val activeDownloads = app.downloadEngine.tasks.value.count {
             it.status == DownloadStatus.RUNNING || it.status == DownloadStatus.QUEUED
         }
-        val enabledExts = app.extensionManager.extensions.value.count { it.enabled }
+        val enabledExts = if (app.geckoRuntime != null) geckoExtensionCount else app.extensionManager.extensions.value.count { it.enabled }
 
         data class MenuEntry(
             val title: String,
@@ -2629,6 +2666,9 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 } else {
                     tab.reload()
                 }
+            },
+            MenuEntry(getString(R.string.reader_mode), R.drawable.ic_reader) {
+                articleActions.openReader()
             },
             MenuEntry(getString(R.string.ai_summarize), R.drawable.ic_chatgpt, visible = aiEnabled) {
                 if (tab == null || tab.isHome) {
@@ -2677,6 +2717,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             MenuEntry(getString(R.string.menu_find_in_page), R.drawable.ic_find) {
                 if (tab != null && !tab.isHome) {
                     setBottomBarVisible(true)
+                    articleActions.hidePrompt()
                     binding.findInPageBar.visibility = View.VISIBLE
                     binding.findInPageBar.bringToFront()
                     binding.etFindQuery.postDelayed({
@@ -2704,13 +2745,15 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             MenuEntry(getString(R.string.menu_font_zoom), R.drawable.ic_zoom) {
                 showTextZoomDialog()
             },
-            MenuEntry(getString(R.string.menu_back), R.drawable.ic_back) {
-                tab?.goBack()
-                syncUiToActiveTab()
-            },
-            MenuEntry(getString(R.string.menu_forward), R.drawable.ic_forward) {
-                tab?.goForward()
-                syncUiToActiveTab()
+            if (tab?.canGoForward == true) {
+                MenuEntry(getString(R.string.menu_forward), R.drawable.ic_forward) {
+                    tab.goForward()
+                    syncUiToActiveTab()
+                }
+            } else {
+                MenuEntry(getString(R.string.trail_title), R.drawable.ic_tab_trail) {
+                    showTabHistoryDialog()
+                }
             },
             MenuEntry(getString(R.string.menu_go_home), R.drawable.ic_home) {
                 tab?.goHome()
@@ -2762,13 +2805,57 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 dialog.dismiss()
                 entry.action()
             }
+            if (entry.iconRes == R.drawable.ic_forward) {
+                itemBinding.root.setOnLongClickListener {
+                    dialog.dismiss()
+                    showTabHistoryDialog()
+                    true
+                }
+            }
             b.menuGrid.addView(itemBinding.root)
         }
 
         dialog.show()
     }
 
+    private var unsubscribeExtensions: (() -> Unit)? = null
+    private var geckoExtensionCount = 0
+
+    internal fun refreshGeckoExtensions() {
+        val generation = ++geckoRefresh
+        app.geckoRuntime?.listExtensions { extensions ->
+            if (generation == geckoRefresh && !isFinishing && !isDestroyed && ::binding.isInitialized) {
+                geckoExtensionCount = extensions.count { it.enabled }
+                geckoVersions = extensions.associate { it.id to it.version }
+                binding.tvStartExtCount.text = "已启用 $geckoExtensionCount 个"
+                renderAmoBanner()
+            }
+        }
+    }
+
     private fun showQuickExtensionSheet() {
+        val runtime = app.geckoRuntime
+        if (runtime != null) {
+            runtime.listExtensions { extensions ->
+                if (isFinishing || isDestroyed) return@listExtensions
+                val active = extensions.filter { it.enabled && it.hasAction }
+                if (active.isEmpty() || runtime !is GeckoExtensionActions) {
+                    openUrlActivityLauncher.launch(Intent(this, ExtensionsActivity::class.java))
+                    return@listExtensions
+                }
+                val labels = active.map { it.name } + "管理全部 Firefox 扩展…"
+                MaterialAlertDialogBuilder(this)
+                    .setTitle("GeckoView 扩展")
+                    .setItems(labels.toTypedArray()) { _, index ->
+                        if (index == active.size) {
+                            openUrlActivityLauncher.launch(Intent(this, ExtensionsActivity::class.java))
+                        } else if (!runtime.showExtensionAction(this, active[index].id)) {
+                            Toast.makeText(this, "该扩展在当前页面不可用", Toast.LENGTH_SHORT).show()
+                        }
+                    }.show()
+            }
+            return
+        }
         val enabled = app.extensionManager.extensions.value.filter { it.enabled }
         if (enabled.isEmpty()) {
             openUrlActivityLauncher.launch(Intent(this, ExtensionsActivity::class.java))
@@ -2895,11 +2982,24 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     // --- AMO & .xpi Support ---
 
-    private fun checkAmoPageForAddon(url: String) {
-        val match = Regex("addons\\.mozilla\\.org/[^/]+/(?:firefox|android)/addon/([^/?#]+)").find(url)
-            ?: return
-        val slug = match.groupValues[1]
-        lifecycleScope.launch {
+    private fun resetAmoBanner() {
+        amoRequest?.cancel()
+        amoRequest = null
+        amoPage = null
+        pendingAmoAddon = null
+        amoDownloading = false
+        binding.amoInstallBanner.visibility = View.GONE
+    }
+
+    private fun checkAmoPageForAddon(tab: BrowserTab) {
+        val slug = AmoAddon.slug(tab.currentUrl)
+        val page = slug?.let { tab.id to it }
+        if (amoPage == page) return
+        resetAmoBanner()
+        if (slug == null) return
+        amoPage = page
+        if (app.geckoRuntime != null && geckoVersions == null) refreshGeckoExtensions()
+        amoRequest = lifecycleScope.launch {
             val result = withContext(Dispatchers.IO) {
                 try {
                     val req = Request.Builder()
@@ -2907,107 +3007,70 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                         .build()
                     amoClient.newCall(req).execute().use { resp ->
                         if (!resp.isSuccessful) return@withContext null
-                        val body = resp.body?.string() ?: return@withContext null
-                        val json = JsonParser.parseString(body).asJsonObject
-                        val nameObj = json.get("name")
-                        val name = when {
-                            nameObj == null -> slug
-                            nameObj.isJsonPrimitive -> nameObj.asString
-                            nameObj.isJsonObject -> {
-                                val obj = nameObj.asJsonObject
-                                obj.get("zh-CN")?.asString ?: obj.get("en-US")?.asString ?: obj.entrySet()
-                                    .firstOrNull()?.value?.asString ?: slug
-                            }
-
-                            else -> slug
-                        }
-                        val xpiUrl = json.getAsJsonObject("current_version")
-                            ?.getAsJsonObject("file")
-                            ?.get("url")?.asString
-                        if (xpiUrl != null) name to xpiUrl else null
+                        AmoAddon.parse(resp.body?.string() ?: return@withContext null, slug)
                     }
                 } catch (_: Exception) {
                     null
                 }
             }
-            if (result != null && currentTab()?.currentUrl == url) {
-                pendingAmoName = result.first
-                pendingAmoXpiUrl = result.second
-                binding.tvAmoAddonTitle.text = result.first
-                binding.tvAmoAddonSub.text = "检测到 Firefox 扩展 (.xpi)，点击一键安装到 Neo"
-                binding.amoInstallBanner.visibility = View.VISIBLE
+            if (amoPage != page || currentTab() !== tab || AmoAddon.slug(tab.currentUrl) != slug) return@launch
+            if (result == null) {
+                amoPage = null
+                return@launch
+            }
+            pendingAmoAddon = result
+            // Only watch this offer while its tab is selected. A cancelled or failed
+            // download should make the banner actionable again without a page reload.
+            app.downloadEngine.tasks.map { tasks ->
+                tasks.firstOrNull { task ->
+                    task.managed?.kind == ManagedDownloads.XPI && task.managed.payload == app.activeEngineType.id &&
+                        task.url.substringBefore('?') == result.xpiUrl.substringBefore('?')
+                }?.status
+            }.distinctUntilChanged().collectLatest { status ->
+                amoDownloading = status == DownloadStatus.RUNNING || status == DownloadStatus.QUEUED ||
+                    status == DownloadStatus.PAUSED
+                if (status == DownloadStatus.COMPLETED && app.geckoRuntime != null) {
+                    refreshGeckoExtensions()
+                } else {
+                    renderAmoBanner()
+                }
             }
         }
     }
 
-    private fun downloadAndInstallXpi(url: String, label: String?) {
-        Toast.makeText(this, "正在下载并安装 ${label ?: "Firefox 扩展"}...", Toast.LENGTH_SHORT).show()
-        lifecycleScope.launch {
-            try {
-                val gecko = app.geckoRuntime
-                if (gecko != null) {
-                    val tmpFile = withContext(Dispatchers.IO) {
-                        val req = Request.Builder().url(url).build()
-                        amoClient.newCall(req).execute().use { resp ->
-                            if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-                            val out = File(cacheDir, "amo_${System.currentTimeMillis()}.xpi")
-                            resp.body?.byteStream()?.use { input ->
-                                out.outputStream().use { output -> input.copyTo(output) }
-                            } ?: throw IllegalStateException("空安装包")
-                            out
-                        }
-                    }
-                    gecko.installXpiFile(tmpFile) { ok, msg ->
-                        tmpFile.delete()
-                        runOnUiThread {
-                            if (ok) {
-                                Toast.makeText(
-                                    this@MainActivity,
-                                    "GeckoView 扩展安装成功: ${msg ?: ""}",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                                currentTab()?.reload()
-                            } else {
-                                Toast.makeText(this@MainActivity, "安装失败: ${msg ?: "未知错误"}", Toast.LENGTH_LONG)
-                                    .show()
-                            }
-                        }
-                    }
-                    return@launch
-                }
-                val ext = withContext(Dispatchers.IO) {
-                    val req = Request.Builder().url(url).build()
-                    amoClient.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-                        val stream = resp.body?.byteStream() ?: throw IllegalStateException("空安装包")
-                        app.extensionManager.installXpiStream(stream, ExtensionSource.AMO, url)
-                    }
-                }
-                Toast.makeText(this@MainActivity, "安装成功: ${ext.name} v${ext.version}", Toast.LENGTH_LONG).show()
-                currentTab()?.reload()
-            } catch (e: Exception) {
-                Toast.makeText(this@MainActivity, "安装失败: ${e.message}", Toast.LENGTH_LONG).show()
-            }
+    private fun renderAmoBanner() {
+        val addon = pendingAmoAddon ?: return
+        val installed = if (app.geckoRuntime != null) {
+            val versions = geckoVersions ?: return
+            versions[addon.guid]
+        } else {
+            app.extensionManager.extensions.value.firstOrNull(addon::matches)?.version
         }
+        if (amoDownloading || !addon.shouldOffer(installed)) {
+            binding.amoInstallBanner.visibility = View.GONE
+            return
+        }
+        binding.tvAmoAddonTitle.text = addon.name
+        binding.tvAmoAddonSub.text = "${app.activeEngineType.displayName} · v${addon.version}"
+        binding.btnAmoInstall.setText(if (installed == null) R.string.install_addon else R.string.update_addon)
+        positionAmoBanner()
+        articleActions.hidePrompt()
+        binding.amoInstallBanner.visibility = View.VISIBLE
+    }
+
+    private fun downloadAndInstallXpi(url: String, label: String?) {
+        ManagedDownloads.enqueueExtension(app, url, label)
     }
 
     // --- Extra Browser Utilities ---
 
     private fun showTabHistoryDialog() {
         val tab = currentTab() ?: return
-        val (currentIndex, items) = tab.getBackForwardHistory()
-        if (items.isEmpty()) return
-        val titles = items.mapIndexed { idx, item ->
-            val prefix = if (idx == currentIndex) "▶ " else ""
-            "$prefix${item.title.ifBlank { item.url }}"
-        }.toTypedArray()
-        MaterialAlertDialogBuilder(this)
-            .setTitle("当前标签页导航历史")
-            .setItems(titles) { _, which ->
-                val steps = which - currentIndex
-                if (steps != 0) tab.goBackOrForward(steps)
-            }
-            .show()
+        TabHistorySheet.show(this, tab) {
+            openUrlActivityLauncher.launch(
+                Intent(this, BookmarksHistoryActivity::class.java).putExtra("initial_tab", 0)
+            )
+        }
     }
 
     private fun showTextZoomDialog() {
@@ -3080,9 +3143,14 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         if (currentTab()?.id == tabId) syncUiToActiveTab()
     }
 
+    override fun onTabNavigationChanged(tabId: Int) {
+        currentTab()?.takeIf { it.id == tabId }?.let { toolbar.bind(it) }
+    }
+
     override fun onTabUrlChanged(tabId: Int, url: String) {
         scheduleTabSessionSave()
         if (currentTab()?.id == tabId) {
+            currentTab()?.let(::checkAmoPageForAddon)
             syncUiToActiveTab()
             updateMediaPolling()
         }
@@ -3092,29 +3160,13 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         if (currentTab()?.id != tabId) return
         val tab = currentTab() ?: return
         updateMatrixGlitchState()
-        if (tab.isHome || progress >= 100) {
-            binding.viewAddressProgress.visibility = View.GONE
-            binding.viewAddressProgress.scaleX = 0f
-        } else {
-            binding.viewAddressProgress.visibility = View.VISIBLE
-            binding.viewAddressProgress.pivotX = 0f
-            binding.viewAddressProgress.scaleX = (progress / 100f).coerceIn(0.04f, 1f)
-            val key = "$tabId:${tab.currentUrl}"
-            if (progress >= 80 && app.browserRepository.settings.value.aiAutoPromptEnabled &&
-                app.browserRepository.settings.value.aiGlobalEnabled &&
-                binding.aiSummaryOverlay.visibility != View.VISIBLE &&
-                lastAiPromptCheckedKey != key &&
-                AiSummarizerClient.isWhitelistedNewsArticle(tab.currentUrl)
-            ) {
-                lastAiPromptCheckedKey = key
-                showFloatingAiPrompt(tab)
-            }
-        }
+        toolbar.progress(progress)
+        if (progress in 80..99) articleActions.consider(tab, finished = false)
     }
 
     override fun onTabFaviconChanged(tabId: Int, icon: Bitmap?) {
         val tab = tabs.firstOrNull { it.id == tabId } ?: return
-        if (icon != null && !tab.isHome && tab.currentUrl.startsWith("http")) {
+        if (icon != null && !tab.isHome && !tab.isIncognito && tab.currentUrl.startsWith("http")) {
             lifecycleScope.launch(Dispatchers.IO) {
                 app.faviconManager.saveFavicon(tab.currentUrl, icon)
                 withContext(Dispatchers.Main) {
@@ -3126,9 +3178,9 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     override fun onTabPageStarted(tabId: Int, url: String) {
         if (currentTab()?.id == tabId) {
-            binding.amoInstallBanner.visibility = View.GONE
-            lastAiPromptCheckedKey = null
-            hideFloatingAiPrompt()
+            setBottomBarVisible(true)
+            resetAmoBanner()
+            articleActions.reset()
             setVideoBarVisible(false)
             val s = app.browserRepository.settings.value
             val isSysDark = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
@@ -3163,6 +3215,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     override fun onTabPageCommitVisible(tabId: Int, url: String) {
         val tab = tabs.firstOrNull { it.id == tabId } ?: return
+        scheduleTabSessionSave()
         injectFsIntercept(tab)
         injectPasskeyIntercept(tab)
         DarkReaderEngine.applyToTab(this, tab, app.browserRepository.settings.value)
@@ -3172,96 +3225,27 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         }
     }
 
-    override fun onTabPageFinished(tabId: Int, url: String) {
+    override fun onTabPageFinished(tabId: Int, url: String, restored: Boolean) {
         val tab = tabs.firstOrNull { it.id == tabId } ?: return
+        scheduleTabSessionSave()
         injectFsIntercept(tab)
         injectPasskeyIntercept(tab)
         DarkReaderEngine.applyToTab(this, tab, app.browserRepository.settings.value)
         DeepAdFilter.applyToTab(tab, url, app.browserRepository.settings.value)
-        if (!tab.isIncognito) {
+        // Loading a saved session or waking an inactive tab is not a new visit.
+        if (!tab.isIncognito && !restored) {
             app.browserRepository.addHistory(tab.title, url)
         }
         if (currentTab()?.id == tabId) {
             syncUiToActiveTab()
             updateMediaPolling()
-            if (url.contains("addons.mozilla.org", ignoreCase = true)) {
-                checkAmoPageForAddon(url)
-            }
-            if (!tab.isHome && app.browserRepository.settings.value.aiAutoPromptEnabled &&
-                app.browserRepository.settings.value.aiGlobalEnabled &&
-                binding.aiSummaryOverlay.visibility != View.VISIBLE
-            ) {
-                evaluateAiAutoPrompt(tab, tabId, url, retryAllowed = true)
-            }
+            checkAmoPageForAddon(tab)
+            if (tab.currentUrl == url) articleActions.consider(tab, finished = true)
         }
     }
 
-    private fun shouldTriggerAiPrompt(textLen: Int, contentImgCount: Int): Boolean {
-        if (textLen > 1000) return true
-        // Text-dense, low-image pages under 2000 chars (e.g. articles/docs/posts with <= 3 content images)
-        return textLen in 200..2000 && contentImgCount <= 3
-    }
-
-    private fun evaluateAiAutoPrompt(tab: BrowserTab, tabId: Int, url: String, retryAllowed: Boolean) {
-        val key = "$tabId:$url"
-        if (lastAiPromptCheckedKey == key && retryAllowed) return
-        if (AiSummarizerClient.isWhitelistedNewsArticle(url)) {
-            lastAiPromptCheckedKey = key
-            if (currentTab()?.id == tabId && !tab.isHome) {
-                showFloatingAiPrompt(tab)
-            }
-            return
-        }
-        val metricsJs = """
-            (function(){
-                var t = (document.body && document.body.innerText) ? document.body.innerText.replace(/\s+/g,'').length : 0;
-                var imgs = 0;
-                document.querySelectorAll('img').forEach(function(im){
-                    var r = im.getBoundingClientRect();
-                    if (r.width >= 60 && r.height >= 60) imgs++;
-                });
-                return t + ':' + imgs;
-            })();
-        """.trimIndent()
-        tab.evaluateScript(metricsJs) { raw ->
-            val cleaned = raw?.trim()?.trim('"')
-            val parts = cleaned?.split(':')
-            val textLen = parts?.getOrNull(0)?.toIntOrNull()
-            val imgCount = parts?.getOrNull(1)?.toIntOrNull() ?: 0
-            if (textLen != null) {
-                if (shouldTriggerAiPrompt(textLen, imgCount) && currentTab()?.id == tabId && !tab.isHome) {
-                    lastAiPromptCheckedKey = key
-                    showFloatingAiPrompt(tab)
-                } else if (retryAllowed) {
-                    binding.rootContainer.postDelayed({
-                        if (currentTab()?.id == tabId && !tab.isHome &&
-                            app.browserRepository.settings.value.aiAutoPromptEnabled &&
-                            binding.aiSummaryOverlay.visibility != View.VISIBLE
-                        ) {
-                            evaluateAiAutoPrompt(tab, tabId, url, retryAllowed = false)
-                        }
-                    }, 650L)
-                }
-            } else if (url.startsWith("http")) {
-                lifecycleScope.launch(Dispatchers.IO) {
-                    val (txtLen, htmlImgCount) = AiSummarizerClient.fetchReadableMetaFallback(url)
-                    if (shouldTriggerAiPrompt(txtLen, htmlImgCount)) {
-                        withContext(Dispatchers.Main) {
-                            if (currentTab()?.id == tabId && !tab.isHome &&
-                                binding.aiSummaryOverlay.visibility != View.VISIBLE
-                            ) {
-                                lastAiPromptCheckedKey = key
-                                showFloatingAiPrompt(tab)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    override fun onRequestNewTab(url: String, incognito: Boolean) {
-        openNewTab(url, incognito = incognito, switchTo = true)
+    override fun onRequestNewTab(openerId: Int, url: String, incognito: Boolean) {
+        openNewTab(url, incognito = incognito, switchTo = true, openerId = openerId)
     }
 
     override fun onRequestCloseTab(tabId: Int) {
@@ -3276,13 +3260,62 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         contentLength: Long,
         referer: String?
     ) {
+        if (url.startsWith("blob:", true)) {
+            Toast.makeText(this, "请使用支持网页文件保存的新版 Gecko 内核", Toast.LENGTH_LONG).show()
+            return
+        }
         showNewDownloadDialog(url, userAgent, contentDisposition, mimeType, contentLength, referer)
+    }
+
+    override fun onStreamDownload(
+        url: String,
+        contentDisposition: String,
+        mimeType: String,
+        contentLength: Long,
+        body: java.io.InputStream?
+    ) {
+        if (body == null || isFinishing || isDestroyed) {
+            runCatching { body?.close() }
+            if (body == null) Toast.makeText(this, "网页文件不可用，请重新生成", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        val dialog = BottomSheetDialog(this, R.style.NeoBottomSheetDialog)
+        val b = DialogNewDownloadBinding.inflate(layoutInflater)
+        dialog.setContentView(b.root)
+        val name = app.downloadEngine.guessFileName("", contentDisposition, mimeType)
+        b.etDlFileName.setText(name)
+        b.tvDlProbeInfo.text = if (contentLength >= 0L) {
+            "网页生成的文件 · ${DownloadFormatter.formatBytes(contentLength, this)}"
+        } else "网页生成的文件"
+        b.tvDlSourceUrl.visibility = View.GONE
+        b.tvDlThreads.visibility = View.GONE
+        b.chipGroupThreads.visibility = View.GONE
+
+        var confirmed = false
+        val owner = object : androidx.lifecycle.DefaultLifecycleObserver {
+            override fun onDestroy(owner: androidx.lifecycle.LifecycleOwner) = dialog.dismiss()
+        }
+        lifecycle.addObserver(owner)
+        dialog.setOnDismissListener {
+            lifecycle.removeObserver(owner)
+            if (!confirmed) runCatching { body.close() }
+        }
+        b.btnDlCancel.setOnClickListener { dialog.dismiss() }
+        b.btnDlStart.setOnClickListener {
+            if (confirmed) return@setOnClickListener
+            confirmed = true
+            val finalName = b.etDlFileName.text?.toString()?.trim().orEmpty().ifBlank { name }
+            app.savePageFile(body, contentLength, finalName, mimeType)
+            dialog.dismiss()
+        }
+        dialog.show()
     }
 
     override fun onXpiUrlIntercepted(url: String) {
         MaterialAlertDialogBuilder(this)
             .setTitle("发现 Firefox 扩展 (.xpi)")
-            .setMessage("是否直接下载并安装此扩展到 Neo 浏览器？\n\n$url")
+            .setMessage("是否下载并安装此扩展到 ${app.activeEngineType.displayName}？\n\n$url")
             .setPositiveButton("直接安装插件") { _, _ ->
                 downloadAndInstallXpi(url, null)
             }
@@ -3590,7 +3623,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         val settings = app.browserRepository.settings.value
         if (settings.matrixThemeEnabled) return
 
-        val finalColor = if (color == 0) {
+        val finalColor = if (color == 0 || isTopBarMode) {
             ContextCompat.getColor(this, R.color.neo_surface)
         } else {
             color
@@ -3655,8 +3688,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     private fun setVideoBarVisible(active: Boolean) {
         videoBarActive = active
         val show = active && currentTab()?.isHome != true
-        binding.tvAddressTitle.visibility = if (show) View.GONE else View.VISIBLE
-        binding.videoControlRow.visibility = if (show) View.VISIBLE else View.GONE
+        toolbar.showVideo(show)
         if (!active) {
             videoBarSpeed = 1f
             binding.btnVideoSpeed.text = "1x"
@@ -3864,6 +3896,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     /** PiP 模式下只保留网页内容区域，隐藏其余浏览器 UI（工具栏/底栏/主页覆盖层等）。 */
     private fun hideBrowserChromeForPip() {
+        updateWebViewport()
         val root = binding.rootContainer
         pipHiddenViews.clear()
         for (i in 0 until root.childCount) {
@@ -3880,6 +3913,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     private fun restoreBrowserChromeFromPip() {
         pipHiddenViews.forEach { (v, vis) -> v.visibility = vis }
         pipHiddenViews.clear()
+        updateWebViewport()
     }
 
     override fun onBlockedAdIncrement() {
@@ -3925,7 +3959,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             level == TRIM_MEMORY_UI_HIDDEN -> {
                 currentTab()?.setBackgrounded(true)
                 if (::app.isInitialized) {
-                    persistTabSessionNow()
+                    persistTabSession(flush = true)
                     app.faviconManager.trimMemory(evictAll = false)
                 }
                 tabs.filter { it.isHibernated }.forEach { it.trimThumbnailMemory() }
@@ -4028,7 +4062,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     override fun onPause() {
         super.onPause()
         if (::app.isInitialized) {
-            persistTabSessionNow()
+            persistTabSession(flush = true)
             mediaPollHandler.removeCallbacks(adCountPersistRunnable)
             app.browserRepository.updateSettings { it.copy(blockedAdsTotal = blockedAdsCount) }
         }
@@ -4037,10 +4071,15 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     /**
      * 将系统广告拦截总开关同步到 Gecko 内核内置的 AdGuard 扩展。
      */
+    private var lastAdBlockSetting: Boolean? = null
+
     private fun syncGeckoAdGuardToggle(enabled: Boolean) {
         val rt = app.geckoRuntime ?: return
+        val previous = lastAdBlockSetting
+        lastAdBlockSetting = enabled
+        if (previous == null || previous == enabled) return
         rt.listExtensions { exts ->
-            exts.filter { it.id.contains("adguard", ignoreCase = true) }.forEach { ext ->
+            exts.filter { it.id.equals("adguardadblocker@adguard.com", ignoreCase = true) }.forEach { ext ->
                 rt.setExtensionEnabled(ext.id, enabled) {}
             }
         }
@@ -4048,35 +4087,47 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     // --- 标签页会话持久化（类 Firefox/Chrome 会话恢复） ---
 
-    private fun persistTabSessionNow() {
-        val list = tabs.filter { !it.isIncognito }
-            .map { it.currentUrl }
-            .filter { it.isNotBlank() && it != BrowserTab.HOME_URL }
-        if (list.isNotEmpty()) {
-            val activeIdx = list.indexOf(currentTab()?.currentUrl)
-            TabSessionStore.save(this, list, if (activeIdx >= 0) activeIdx else 0)
-        } else {
-            TabSessionStore.clear(this)
+    private val tabSession = TabSessionSnapshot()
+    private var sessionReady = false
+    private var sessionSavePosted = false
+    private val tabSessionSaveRunnable = Runnable {
+        sessionSavePosted = false
+        persistTabSession(flush = false)
+    }
+
+    private fun persistTabSession(flush: Boolean) {
+        if (!sessionReady || tabs.isEmpty()) return
+        if (flush && sessionSavePosted) {
+            mediaPollHandler.removeCallbacks(tabSessionSaveRunnable)
+            sessionSavePosted = false
         }
+        val snapshot = tabSession.capture(
+            regularTabs = tabs.mapNotNull { if (it.isIncognito) null else it.id to it.sessionUrl },
+            activeId = currentTab()?.id,
+            downloads = app.downloadEngine.tasks.value.mapTo(mutableSetOf()) { it.url }
+        )
+        TabSessionStore.save(this, snapshot, flush)
     }
 
     private fun scheduleTabSessionSave() {
-        mediaPollHandler.removeCallbacks(tabSessionSaveRunnable)
-        mediaPollHandler.postDelayed(tabSessionSaveRunnable, 1500)
+        // Coalesce callbacks from this UI turn, without extending a timer on every page event.
+        if (!sessionReady || sessionSavePosted) return
+        sessionSavePosted = true
+        mediaPollHandler.post(tabSessionSaveRunnable)
     }
 
-    private val tabSessionSaveRunnable = Runnable { persistTabSessionNow() }
-
     /** 从会话记录恢复非无痕标签页；无记录时回主页。 */
-    private fun restoreSessionOrHome() {
-        val saved = TabSessionStore.load(this)
-        val urls = saved.urls
-        if (app.browserRepository.settings.value.restoreTabsOnStart && urls.isNotEmpty()) {
-            val active = saved.active.coerceIn(0, urls.size - 1)
-            urls.forEachIndexed { i, url ->
-                openNewTab(url, incognito = false, switchTo = i == active)
+    private fun restoreSessionOrHome(createHomeIfEmpty: Boolean) {
+        if (app.browserRepository.settings.value.restoreTabsOnStart) {
+            val saved = TabSessionStore.load(this)
+            val downloads = app.downloadEngine.tasks.value.mapTo(mutableSetOf()) { it.url }
+            val indexes = NavigationTargets.restoreIndexes(saved.urls, downloads)
+            val active = saved.active.takeIf { it in indexes } ?: indexes.firstOrNull()
+            indexes.forEach { i ->
+                openNewTab(saved.urls[i], incognito = false, switchTo = i == active, restoring = true)
             }
-        } else {
+        }
+        if (tabs.isEmpty() && createHomeIfEmpty) {
             openNewTab(BrowserTab.HOME_URL, incognito = false, switchTo = true)
         }
     }
@@ -4116,9 +4167,13 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         if (idx < 0) return
         if (customView != null && tabs[idx].surfaceView === customView) onHideCustomView()
         if (systemMediaTabId == tabId) releaseSystemMediaSession()
+        val activeId = currentTab()?.id
         val target = tabs.removeAt(idx)
+        val fallbackId = tabNavigation.close(tabId)
+        // Do not refresh or snapshot a destroyed surface in switchToTab.
+        activeTabIndex = tabs.indexOfFirst { it.id == activeId }
         scheduleTabSessionSave()
-        if (!target.isHome) closedTabUrls.addLast(target.currentUrl)
+        if (!target.isHome && !target.isIncognito) closedTabUrls.addLast(target.currentUrl)
         binding.webViewContainer.removeView(target.surfaceView)
         target.destroy()
 
@@ -4127,8 +4182,15 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             TabSessionStore.clear(this)
             finishAndRemoveTask()
         } else {
-            val nextIdx = activeTabIndex.coerceAtMost(tabs.size - 1)
-            switchToTab(nextIdx)
+            if (activeTabIndex >= 0) {
+                updateTabBadge()
+                updateBackCallbackState()
+                return
+            }
+            val nextIdx = tabs.indexOfFirst { it.id == fallbackId }.takeIf { it >= 0 }
+                ?: tabs.indexOfLast { !it.isIncognito }
+            if (nextIdx >= 0) switchToTab(nextIdx)
+            else openNewTab(BrowserTab.HOME_URL, incognito = false, switchTo = true)
         }
     }
 
@@ -4364,8 +4426,11 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     }
 
     override fun onDestroy() {
+        sessionReady = false
+        if (::articleActions.isInitialized) articleActions.reset()
         com.neo.browser.browser.GeckoAdProxy.blockedListener = null
-        app.extensionManager.tabHost = null
+        unsubscribeExtensions?.invoke()
+        if (app.extensionManager.tabHost === this) app.extensionManager.tabHost = null
         mediaPollRunning = false
         mediaPollHandler.removeCallbacksAndMessages(null)
         releaseSystemMediaSession()
@@ -4374,6 +4439,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         }
         tabs.forEach { it.destroy() }
         tabs.clear()
+        tabNavigation.clear()
         closedTabUrls.clear()
         super.onDestroy()
     }

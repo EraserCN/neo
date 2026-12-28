@@ -1,0 +1,22 @@
+<resources>
+    <string name="library_search_history">搜索历史记录</string>
+    <string name="library_search_bookmarks">搜索书签</string>
+    <string name="library_reset">重置筛选</string>
+    <string name="library_no_results">没有符合条件的记录</string>
+    <string name="library_history_empty">暂无历史记录</string>
+    <string name="library_bookmarks_empty">暂无书签</string>
+    <string name="library_clear_query">清除搜索内容</string>
+    <string name="library_actions">更多操作</string>
+    <string name="library_copied">已复制链接</string>
+    <string name="library_ask_delete_history">删除这条历史记录？</string>
+    <string name="library_ask_delete_bookmark">删除这个书签？</string>
+    <string name="library_clear_history">清除浏览历史</string>
+    <string name="library_clear_confirm">清除%1$s的浏览历史？</string>
+    <string name="library_clear_note">将清除该时段内所有网站的历史记录。书签、Cookie 和登录状态会保留。</string>
+    <string name="library_clear_all">所有时间</string>
+    <string name="library_today">今天</string>
+    <string name="library_15_minutes">最近 15 分钟</string>
+    <string name="library_1_hour">最近 1 小时</string>
+    <string name="library_3_hours">最近 3 小时</string>
+    <string name="library_count">%1$d 条</string>
+</resources>

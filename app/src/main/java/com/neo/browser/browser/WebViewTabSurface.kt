@@ -129,9 +129,9 @@ class WebViewTabSurface(
             }
 
             override fun onReceivedTitle(view: WebView?, titleText: String?) {
-                if (!titleText.isNullOrBlank() && !isHomeState) {
-                    callbacks.onTitleChanged(titleText)
-                    extensionManager.notifyTabUpdated(tabId, currentPageUrl, titleText, "loading")
+                if (!isHomeState) {
+                    callbacks.onTitleChanged(titleText.orEmpty())
+                    extensionManager.notifyTabUpdated(tabId, currentPageUrl, titleText.orEmpty(), "loading")
                 }
             }
 
@@ -353,6 +353,17 @@ class WebViewTabSurface(
                     callbacks.onUrlChanged(url)
                     extensionManager.notifyTabUpdated(tabId, url, wv.title ?: url, "loading")
                     extensionManager.injectContentScripts(wv, tabId, url, "document_start", bridgeToken)
+                }
+            }
+
+            override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                super.doUpdateVisitedHistory(view, url, isReload)
+                // Same-document history changes can skip onPageStarted/onPageFinished.
+                if (url.isNullOrBlank() || url == "about:blank" || url != wv.url) return
+                callbacks.onHistoryStateChanged(wv.canGoBack(), wv.canGoForward())
+                if (currentPageUrl != url) {
+                    currentPageUrl = url
+                    callbacks.onUrlChanged(url)
                 }
             }
 
@@ -633,9 +644,7 @@ class WebViewTabSurface(
     }
 
     private fun isXpiUrl(url: String, mimeType: String?, contentDisposition: String?): Boolean {
-        val cleanUrl = url.substringBefore('?').lowercase()
-        if (cleanUrl.endsWith(".xpi")) return true
-        if (mimeType?.contains("xpinstall", ignoreCase = true) == true) return true
+        if (NavigationTargets.remoteXpi(url, mimeType)) return true
         if (contentDisposition?.contains(".xpi", ignoreCase = true) == true) return true
         return false
     }

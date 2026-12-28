@@ -1,49 +1,88 @@
 package com.neo.browser.data
 
 import android.content.Context
+import android.util.AtomicFile
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileNotFoundException
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
-/**
- * 标签页会话持久化（类 Firefox/Chrome 会话恢复）：
- * 保存所有未关闭的非无痕标签页 URL 与活动索引，冷启动时恢复。
- * 无痕标签页永不落盘。
- */
-object TabSessionStore {
+/** The session contains committed, non-private documents in tab order. */
+internal object TabSessionStore {
+    data class Session(val urls: List<String> = emptyList(), val active: Int = 0)
 
-    data class Session(
-        val urls: List<String>,
-        val active: Int
-    )
+    private const val TAG = "NeoSession"
+    private val io = Executors.newSingleThreadExecutor { job -> Thread(job, "neo-tab-session") }
+    private var writer: SessionWriter? = null
 
-    private fun file(ctx: Context) =
-        File(File(ctx.filesDir, "browser_data").apply { mkdirs() }, "tab_session.json")
+    private fun file(ctx: Context) = AtomicFile(File(ctx.filesDir, "browser_data/tab_session.json"))
 
-    fun save(ctx: Context, urls: List<String>, active: Int) {
+    // All calls from the activity run on the main thread. The worker owns only the file and data.
+    private fun writer(ctx: Context): SessionWriter {
+        writer?.let { return it }
+        val file = file(ctx)
+        return SessionWriter(io) { session ->
+            try {
+                if (session.urls.isEmpty()) {
+                    file.delete()
+                } else {
+                    val json = JSONObject().put("urls", JSONArray(session.urls)).put("active", session.active)
+                    val stream = file.startWrite()
+                    try {
+                        stream.write(json.toString().toByteArray(Charsets.UTF_8))
+                        file.finishWrite(stream)
+                    } catch (e: Exception) {
+                        file.failWrite(stream)
+                        throw e
+                    }
+                }
+                true
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not persist tab session", e)
+                false
+            }
+        }.also { writer = it }
+    }
+
+    fun save(ctx: Context, session: Session, flush: Boolean) = writer(ctx).save(session, flush)
+
+    fun clear(ctx: Context) = save(ctx, Session(), flush = true)
+
+    // AtomicFile's recovery can discard a pending .new file. Never read mid-write.
+    fun load(ctx: Context): Session = synchronized(writer(ctx)) {
         try {
-            val o = JSONObject()
-                .put("urls", JSONArray(urls))
-                .put("active", active)
-            file(ctx).writeText(o.toString())
-        } catch (_: Exception) {
+            // openRead also recovers a backup left by an interrupted write on older Android versions.
+            val json = JSONObject(file(ctx).openRead().bufferedReader().use { it.readText() })
+            val urls = json.getJSONArray("urls")
+            Session(List(urls.length()) { urls.getString(it) }, json.optInt("active", 0))
+        } catch (_: FileNotFoundException) {
+            Session()
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not load tab session", e)
+            Session()
         }
     }
+}
 
-    fun load(ctx: Context): Session {
-        return try {
-            val f = file(ctx)
-            if (!f.exists()) return Session(emptyList(), 0)
-            val o = JSONObject(f.readText())
-            val arr = o.optJSONArray("urls") ?: JSONArray()
-            val urls = (0 until arr.length()).map { arr.getString(it) }
-            Session(urls, o.optInt("active", 0))
-        } catch (_: Exception) {
-            Session(emptyList(), 0)
+/** A pause or explicit close must supersede earlier writes, even if they are already queued. */
+internal class SessionWriter(
+    private val executor: Executor,
+    private val write: (TabSessionStore.Session) -> Boolean
+) {
+    private val version = AtomicLong()
+    private var saved: TabSessionStore.Session? = null
+
+    fun save(session: TabSessionStore.Session, flush: Boolean) {
+        val ticket = version.incrementAndGet()
+        val task = Runnable {
+            synchronized(this) {
+                if (ticket == version.get() && session != saved && write(session)) saved = session
+            }
         }
-    }
-
-    fun clear(ctx: Context) {
-        runCatching { file(ctx).delete() }
+        if (flush) task.run() else executor.execute(task)
     }
 }

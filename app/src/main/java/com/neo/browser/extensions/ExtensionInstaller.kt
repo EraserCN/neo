@@ -83,12 +83,6 @@ class ExtensionInstaller(private val context: Context) {
                     ?.get("id")?.asString
 
             val extId = sanitizeId(geckoId ?: "${name}_$version")
-            val targetDir = File(extensionsRoot, extId)
-            if (targetDir.exists()) {
-                targetDir.deleteRecursively()
-            }
-            packageRoot.copyRecursively(targetDir, overwrite = true)
-
             val permissions = manifestObj.getAsJsonArray("permissions")?.mapNotNull {
                 if (it.isJsonPrimitive) it.asString else null
             } ?: emptyList()
@@ -104,6 +98,10 @@ class ExtensionInstaller(private val context: Context) {
             val optionsPage = parseOptionsPage(manifestObj)
             val dnrFiles = parseStaticDnrFiles(manifestObj)
 
+            // Publish a fully parsed package to a new directory. The registry owns the
+            // previous directory until the replacement has been committed.
+            val targetDir = File(extensionsRoot, UUID.randomUUID().toString())
+            check(packageRoot.renameTo(targetDir)) { "无法保存扩展文件" }
             return InstalledExtension(
                 id = extId,
                 uuid = UUID.randomUUID().toString(),

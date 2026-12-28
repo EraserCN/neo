@@ -55,6 +55,8 @@ data class DownloadSegment(
     val isFinished: Boolean get() = downloadedBytes >= totalLength
 }
 
+data class ManagedDownload(val kind: String, val payload: String)
+
 data class DownloadTask(
     val id: String = UUID.randomUUID().toString(),
     val url: String,
@@ -75,11 +77,25 @@ data class DownloadTask(
     val contentUriString: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val completedAt: Long? = null,
-    val segments: List<DownloadSegment> = emptyList()
+    val segments: List<DownloadSegment> = emptyList(),
+    val rangeValidator: String? = null,
+    val isLocalFile: Boolean = false,
+    @Transient val installingExtension: Boolean = false,
+    val managed: ManagedDownload? = null
 ) {
+    val canPause: Boolean
+        get() = !installingExtension && (status == DownloadStatus.QUEUED || status == DownloadStatus.RUNNING)
+
     val category: DownloadCategory
         get() = DownloadCategory.classify(fileName, mimeType)
 
     val progressPercent: Int
-        get() = if (totalBytes > 0) ((downloadedBytes * 100L) / totalBytes).toInt().coerceIn(0, 100) else 0
+        get() = if (totalBytes > 0) (downloadedBytes * 100.0 / totalBytes).toInt().coerceIn(0, 100) else 0
+}
+
+internal fun DownloadTask.onProcessRestart(): DownloadTask = when (status) {
+    DownloadStatus.RUNNING, DownloadStatus.QUEUED ->
+        copy(status = DownloadStatus.PAUSED, speedBytesPerSec = 0L, etaSeconds = -1L)
+    DownloadStatus.COMPLETED -> copy(cookies = null)
+    else -> this
 }

@@ -1,15 +1,18 @@
 package com.neo.browser.gecko
 
+import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
-import android.util.Log
 import android.view.View
+import com.neo.browser.engine.EngineArticleReader
 import com.neo.browser.engine.EngineHistoryItem
 import com.neo.browser.engine.EngineSettings
+import com.neo.browser.engine.EngineStreamDownloads
 import com.neo.browser.engine.EngineTabCallbacks
 import com.neo.browser.engine.EngineTabSurface
 import com.neo.browser.engine.EngineType
+import com.neo.browser.engine.GeckoExtensionTab
 import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
 import org.mozilla.geckoview.Autofill
@@ -20,14 +23,19 @@ import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.GeckoView
 import org.mozilla.geckoview.MediaSession
+import org.mozilla.geckoview.WebExtension
+import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
 
-class GeckoTabSurface(
+internal class GeckoTabSurface(
     context: Context,
     private val runtime: GeckoRuntime,
     isIncognito: Boolean,
-    private val callbacks: EngineTabCallbacks
-) : EngineTabSurface {
+    private val callbacks: EngineTabCallbacks,
+    private val extensions: GeckoExtensionHost,
+    private val extensionStartup: GeckoExtensionStartup,
+    readerExtension: GeckoResult<WebExtension>
+) : EngineTabSurface, GeckoExtensionTab, EngineArticleReader {
 
     override val engineType: EngineType = EngineType.GECKO
 
@@ -126,6 +134,7 @@ class GeckoTabSurface(
     }
 
     private var currentUrl: String? = null
+    private val articleReader = GeckoArticleReader(session, readerExtension) { currentUrl }
     private var currentTitle: String? = null
     private var canBack: Boolean = false
     private var canForward: Boolean = false
@@ -141,7 +150,9 @@ class GeckoTabSurface(
     private var gvMediaArtist: String? = null
     private var gvMediaDurationMs: Long = 0
     private var lastProgressSent: Int = -1
-    private var userStopped = false
+    private var pendingStart = false
+    private var committedLoad = false
+    private var commitSent = false
 
     companion object {
         /** 进程级：每个站点只从 WebView 迁移一次 Cookie 到 Gecko。 */
@@ -157,7 +168,13 @@ class GeckoTabSurface(
                 hasUserGesture: Boolean
             ) {
                 if (!url.isNullOrBlank() && url != "about:blank") {
+                    if (pendingStart || currentUrl != url) articleReader.cancelPending()
                     currentUrl = url
+                    if (pendingStart) {
+                        pendingStart = false
+                        committedLoad = true
+                        callbacks.onPageStarted(url)
+                    }
                     callbacks.onUrlChanged(url)
                 }
             }
@@ -188,6 +205,19 @@ class GeckoTabSurface(
                 return GeckoResult.fromValue(AllowOrDeny.ALLOW)
             }
 
+            override fun onLoadError(
+                session: GeckoSession,
+                uri: String?,
+                error: WebRequestError
+            ): GeckoResult<String>? {
+                // PageStop(false) also occurs for downloads and navigation cancellations.
+                // Only the navigation delegate reports an actual load error.
+                if (!uri.isNullOrBlank() && uri != "about:blank") {
+                    callbacks.onPageLoadError(uri, "Gecko 页面加载失败 (${error.code})")
+                }
+                return null
+            }
+
             override fun onNewSession(
                 session: GeckoSession,
                 uri: String
@@ -199,24 +229,25 @@ class GeckoTabSurface(
 
         session.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
-                if (url != "about:blank") {
-                    currentUrl = url
-                    callbacks.onPageStarted(url)
-                }
+                // A request can turn into an attachment. Only LocationChange confirms a new document.
+                pendingStart = url != "about:blank"
+                committedLoad = false
+                commitSent = false
+                lastProgressSent = -1
             }
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {
-                val url = currentUrl
-                if (success && !url.isNullOrBlank() && url != "about:blank") {
+                val finished = success && committedLoad
+                pendingStart = false
+                committedLoad = false
+                if (lastProgressSent in 0..99) {
+                    lastProgressSent = 100
+                    callbacks.onProgressChanged(100)
+                }
+                if (finished) currentUrl?.let { url ->
                     migrateCookiesFromWebView(url)
                     callbacks.onPageFinished(url)
-                } else if (!success && !userStopped && !url.isNullOrBlank() && url != "about:blank") {
-                    // GeckoView 140 的 ContentDelegate 无 onLoadError，加载失败以 onPageStop(false) 信号。
-                    // userStopped 防用户主动停止误报；url 取 currentUrl，预热/空白页不报。
-                    Log.w("GeckoTab", "page load failed url=$url")
-                    callbacks.onPageLoadError(url, "页面加载失败")
                 }
-                userStopped = false
             }
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
@@ -226,7 +257,8 @@ class GeckoTabSurface(
                     callbacks.onProgressChanged(progress)
                 }
                 val url = currentUrl
-                if (progress >= 25 && !url.isNullOrBlank() && url != "about:blank") {
+                if (committedLoad && !commitSent && progress >= 25 && !url.isNullOrBlank()) {
+                    commitSent = true
                     callbacks.onPageCommitVisible(url)
                 }
             }
@@ -234,10 +266,9 @@ class GeckoTabSurface(
 
         session.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onTitleChange(session: GeckoSession, title: String?) {
-                if (!title.isNullOrBlank()) {
-                    currentTitle = title
-                    callbacks.onTitleChanged(title)
-                }
+                val text = title.orEmpty().ifBlank { "" }
+                currentTitle = text
+                callbacks.onTitleChanged(text)
             }
 
             override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
@@ -263,10 +294,19 @@ class GeckoTabSurface(
 
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
                 val url = response.uri
-                val disp = response.headers["Content-Disposition"] ?: ""
-                val mime = response.headers["Content-Type"] ?: "application/octet-stream"
-                val len = response.headers["Content-Length"]?.toLongOrNull() ?: -1L
-                if (isXpiUrl(url) || mime.contains("xpinstall", ignoreCase = true)) {
+                fun header(name: String) = response.headers.entries.firstOrNull { it.key.equals(name, true) }?.value
+                val disp = header("Content-Disposition").orEmpty()
+                val mime = header("Content-Type") ?: "application/octet-stream"
+                val len = header("Content-Length")?.toLongOrNull() ?: -1L
+                // A blob URL only exists in this document. Its response is the file itself.
+                if (url.startsWith("blob:", ignoreCase = true) && callbacks is EngineStreamDownloads) {
+                    callbacks.onStreamDownload(url, disp, mime.substringBefore(';').trim(), len, response.body)
+                    return
+                }
+                runCatching { response.body?.close() }
+                if (isXpiUrl(url) || mime.contains("xpinstall", ignoreCase = true) ||
+                    Regex("""(?i)filename\*?\s*=\s*"?[^";]*\.xpi"?(?:;|$)""").containsMatchIn(disp)
+                ) {
                     callbacks.onXpiUrlIntercepted(url)
                 } else {
                     callbacks.onDownloadRequested(
@@ -290,7 +330,8 @@ class GeckoTabSurface(
                 session: GeckoSession,
                 historyList: GeckoSession.HistoryDelegate.HistoryList
             ) {
-                this@GeckoTabSurface.historyIndex = historyList.currentIndex
+                // SessionState.currentIndex throws before the session has a history bundle.
+                this@GeckoTabSurface.historyIndex = if (historyList.size == 0) -1 else historyList.currentIndex
                 this@GeckoTabSurface.historyList = historyList.mapIndexed { idx, item ->
                     EngineHistoryItem(
                         title = item.title.takeIf { !it.isNullOrBlank() } ?: item.uri,
@@ -428,6 +469,7 @@ class GeckoTabSurface(
 
         session.open(runtime)
         geckoView.setSession(session)
+        extensions.attach(session, context as? Activity)
     }
 
     private fun pushMediaState() {
@@ -472,9 +514,12 @@ class GeckoTabSurface(
         }
     }
 
+    override fun setExtensionTabActive(active: Boolean) {
+        extensions.select(session, active)
+    }
+
     override fun loadUrl(url: String) {
-        currentUrl = url
-        session.loadUri(url)
+        if (isXpiUrl(url)) callbacks.onXpiUrlIntercepted(url) else extensionStartup.load(session, url)
     }
 
     override fun reload() {
@@ -482,7 +527,9 @@ class GeckoTabSurface(
     }
 
     override fun stopLoading() {
-        userStopped = true
+        extensionStartup.cancel(session)
+        pendingStart = false
+        committedLoad = false
         session.stop()
     }
 
@@ -491,18 +538,21 @@ class GeckoTabSurface(
     override fun canGoForward(): Boolean = canForward
 
     override fun goBack() {
+        extensionStartup.cancel(session)
         session.goBack()
     }
 
     override fun goForward() {
+        extensionStartup.cancel(session)
         session.goForward()
     }
 
     override fun goBackOrForward(steps: Int) {
-        val targetIdx = (historyIndex + steps).coerceIn(0, (historyList.size - 1).coerceAtLeast(0))
-        if (historyList.isNotEmpty()) {
-            session.gotoHistoryIndex(targetIdx)
-        }
+        // Ignore a stale selection instead of silently jumping to the first or last page.
+        val targetIdx = historyIndex + steps
+        if (steps == 0 || historyIndex !in historyList.indices || targetIdx !in historyList.indices) return
+        extensionStartup.cancel(session)
+        session.gotoHistoryIndex(targetIdx)
     }
 
     override fun getBackForwardHistory(): Pair<Int, List<EngineHistoryItem>> {
@@ -521,6 +571,10 @@ class GeckoTabSurface(
             useTrackingProtection = settings.adBlockEnabled
         }
         runtime.settings.fontSizeFactor = (settings.textZoomPercent / 100f).coerceIn(0.5f, 2.5f)
+    }
+
+    override fun readArticle(extract: Boolean, callback: (String?) -> Unit) {
+        articleReader.read(extract, callback)
     }
 
     override fun evaluateJavascript(js: String, callback: ((String?) -> Unit)?) {
@@ -590,6 +644,9 @@ class GeckoTabSurface(
     }
 
     override fun destroy() {
+        extensionStartup.cancel(session)
+        articleReader.close()
+        extensions.detach(session)
         try {
             geckoView.releaseSession()
             session.close()
@@ -598,7 +655,7 @@ class GeckoTabSurface(
     }
 
     private fun isXpiUrl(url: String): Boolean {
-        val cleanUrl = url.substringBefore('?').lowercase()
-        return cleanUrl.endsWith(".xpi")
+        val uri = Uri.parse(url)
+        return (uri.scheme == "https" || uri.scheme == "http") && uri.path?.endsWith(".xpi", true) == true
     }
 }

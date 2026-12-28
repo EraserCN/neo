@@ -55,4 +55,41 @@ class HistoryGroupingHelperTest {
         assertEquals(1, yesterdayOnly.size)
         assertEquals("2", yesterdayOnly[0].items[0].id)
     }
+
+    @Test
+    fun lastSevenDaysIncludesTodayAndYesterdayAndExcludesFutureDates() {
+        val now = millisAt(0, 14, 30)
+        fun recent(day: Int, hour: Int) = HistoryGroupingHelper.matchesPeriod(
+            millisAt(day, hour, 0), HistoryPeriodFilter.LAST_7_DAYS, now
+        )
+        assertTrue(recent(0, 14))
+        assertTrue(recent(-1, 10))
+        assertTrue(recent(-6, 0))
+        assertFalse(recent(-7, 23))
+        assertFalse(recent(0, 15))
+    }
+
+    @Test
+    fun lastHourCanCrossMidnightAndIgnoresFutureRecords() {
+        val now = millisAt(0, 0, 20)
+        fun matches(day: Int, hour: Int, minute: Int) = HistoryGroupingHelper.matchesPeriod(
+            millisAt(day, hour, minute), HistoryPeriodFilter.LAST_HOUR, now
+        )
+        assertTrue(matches(-1, 23, 20))
+        assertFalse(matches(-1, 23, 19))
+        assertFalse(matches(0, 0, 21))
+    }
+
+    @Test
+    fun calendarGroupsCombineDayPartsAndSplitOlderDates() {
+        val now = millisAt(0, 14, 30)
+        val items = listOf(-3, 0, -2, -1, 0).mapIndexed { index, day ->
+            HistoryItem(id = index.toString(), title = "Page", url = "https://example.test", visitedAt = millisAt(day, 10 + index, 0))
+        }
+        val groups = HistoryGroupingHelper.groupAndFilter(
+            items, "", HistoryPeriodFilter.ALL, now, isEnglish = true, calendarDates = true
+        )
+        assertEquals(listOf("Today", "Yesterday", "Dec 15, 2026", "Dec 14, 2026"), groups.map { it.title })
+        assertEquals(listOf("4", "1"), groups[0].items.map { it.id })
+    }
 }

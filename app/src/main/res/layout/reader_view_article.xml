@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical">
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="54dp"
+        android:gravity="center_vertical" android:paddingHorizontal="6dp">
+        <ImageButton
+            android:id="@+id/exitReader"
+            android:layout_width="48dp" android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/reader_view_close"
+            android:src="@drawable/ic_close" />
+        <TextView
+            android:id="@+id/host"
+            android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:ellipsize="middle" android:gravity="center"
+            android:maxLines="1" android:textDirection="ltr" android:textSize="14sp" />
+        <TextView
+            android:id="@+id/appearance"
+            android:layout_width="48dp" android:layout_height="48dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/reader_view_settings"
+            android:fontFamily="serif" android:gravity="center"
+            android:focusable="true" android:text="Aa" android:textSize="20sp" android:textStyle="bold" />
+    </LinearLayout>
+    <FrameLayout
+        android:id="@+id/track"
+        android:layout_width="match_parent" android:layout_height="2dp">
+        <View
+            android:id="@+id/progress"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:scaleX="0" />
+    </FrameLayout>
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/paragraphs"
+        android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:paddingBottom="48dp"
+        android:clipToPadding="false" />
+</LinearLayout>

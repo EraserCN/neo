@@ -66,7 +66,7 @@ interface BrowserTabHost {
     fun openExtensionOptionsPage(extension: InstalledExtension)
 }
 
-class ExtensionManager(private val context: Context) {
+class ExtensionManager(private val context: Context, webViewEnabled: Boolean = true) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -142,9 +142,12 @@ class ExtensionManager(private val context: Context) {
     )
 
     init {
-        loadRegistry()
-        startAllEnabledBackgrounds()
-        installBundledStarterAsync()
+        // Only the active engine should run extension background pages.
+        if (webViewEnabled) {
+            loadRegistry()
+            startAllEnabledBackgrounds()
+            installBundledStarterAsync()
+        }
     }
 
     private fun loadRegistry() {
@@ -166,10 +169,11 @@ class ExtensionManager(private val context: Context) {
         }
     }
 
-    private fun saveRegistryLocked() {
+    private fun saveRegistryLocked(next: List<InstalledExtension>) {
         val tmp = File(registryFile.parentFile, "${registryFile.name}.tmp")
-        tmp.writeText(gson.toJson(_extensions.value), Charsets.UTF_8)
-        tmp.renameTo(registryFile)
+        tmp.writeText(gson.toJson(next), Charsets.UTF_8)
+        check(tmp.renameTo(registryFile)) { "无法保存扩展列表" }
+        _extensions.value = next
     }
 
     private fun installBundledStarterAsync() {
@@ -185,7 +189,7 @@ class ExtensionManager(private val context: Context) {
                             try {
                                 context.assets.open("extensions/$fileName").use { stream ->
                                     val ext = installer.installFromStream(stream, ExtensionSource.BUILTIN, sourceTag)
-                                    upsertExtension(ext, startBg = true)
+                                    upsertExtension(ext)
                                     appendLog(ext.id, "info", "installer", "预装扩展就绪: ${ext.name} v${ext.version}")
                                 }
                                 marker.writeText("1")
@@ -205,8 +209,7 @@ class ExtensionManager(private val context: Context) {
         source: ExtensionSource = ExtensionSource.LOCAL_XPI,
         sourceUrl: String? = null
     ): InstalledExtension {
-        val ext = installer.installFromFile(file, source, sourceUrl)
-        upsertExtension(ext, startBg = true)
+        val ext = upsertExtension(installer.installFromFile(file, source, sourceUrl))
         appendLog(ext.id, "info", "installer", "成功安装扩展: ${ext.name} v${ext.version} (MV${ext.manifestVersion})")
         return ext
     }
@@ -216,34 +219,47 @@ class ExtensionManager(private val context: Context) {
         source: ExtensionSource = ExtensionSource.LOCAL_XPI,
         sourceUrl: String? = null
     ): InstalledExtension {
-        val ext = installer.installFromStream(stream, source, sourceUrl)
-        upsertExtension(ext, startBg = true)
+        val ext = upsertExtension(installer.installFromStream(stream, source, sourceUrl))
         appendLog(ext.id, "info", "installer", "成功安装扩展: ${ext.name} v${ext.version} (MV${ext.manifestVersion})")
         return ext
     }
 
-    private fun upsertExtension(ext: InstalledExtension, startBg: Boolean) {
+    private fun upsertExtension(candidate: InstalledExtension): InstalledExtension {
+        val previous: InstalledExtension?
+        val ext: InstalledExtension
         synchronized(lock) {
-            val existing = _extensions.value.filterNot { it.id == ext.id }
-            _extensions.value = listOf(ext) + existing
-            saveRegistryLocked()
-        }
-        loadStaticDnrRules(ext)
-        if (startBg && ext.enabled) {
+            previous = _extensions.value.firstOrNull { it.id == candidate.id }
+            ext = if (previous == null) candidate else candidate.copy(
+                uuid = previous.uuid, enabled = previous.enabled
+            )
+            try {
+                saveRegistryLocked(listOf(ext) + _extensions.value.filterNot { it.id == ext.id })
+            } catch (e: Exception) {
+                File(candidate.installDir).deleteRecursively()
+                throw e
+            }
             stopBackground(ext.id)
-            startBackground(ext)
+            staticDnrRules.remove(ext.id)
+            loadStaticDnrRules(ext)
+            if (ext.enabled) {
+                val details = JSONObject().put("reason", if (previous == null) "install" else "update")
+                previous?.let { details.put("previousVersion", it.version) }
+                startBackground(ext, "runtime.onInstalled", details.toString())
+            }
         }
+        previous?.let { File(it.installDir).deleteRecursively() }
+        return ext
     }
 
     fun setExtensionEnabled(extId: String, enabled: Boolean) {
         var target: InstalledExtension? = null
         synchronized(lock) {
-            _extensions.value = _extensions.value.map { ext ->
+            val next = _extensions.value.map { ext ->
                 if (ext.id == extId) {
                     ext.copy(enabled = enabled).also { target = it }
                 } else ext
             }
-            saveRegistryLocked()
+            saveRegistryLocked(next)
         }
         target?.let { ext ->
             if (enabled) {
@@ -263,8 +279,7 @@ class ExtensionManager(private val context: Context) {
             if (target != null) {
                 removedDir = File(target.installDir)
             }
-            _extensions.value = _extensions.value.filterNot { it.id == extId }
-            saveRegistryLocked()
+            saveRegistryLocked(_extensions.value.filterNot { it.id == extId })
         }
         removedDir?.deleteRecursively()
         File(storageDir, "${sanitizeFileName(extId)}_local.json").delete()
@@ -574,16 +589,16 @@ class ExtensionManager(private val context: Context) {
     // --- Background WebView Lifecycle ---
 
     private fun startAllEnabledBackgrounds() {
-        _extensions.value.filter { it.enabled }.forEach { startBackground(it) }
+        _extensions.value.filter { it.enabled }.forEach { startBackground(it, "runtime.onStartup") }
     }
 
-    fun startBackground(ext: InstalledExtension) {
+    fun startBackground(ext: InstalledExtension, event: String? = null, details: String = "{}") {
         if (!ext.enabled || ext.background == null) return
         mainHandler.post {
-            if (backgroundWebViews.containsKey(ext.id)) return@post
+            if (backgroundWebViews.containsKey(ext.id) || getExtensionById(ext.id) != ext) return@post
             try {
                 val token = UUID.randomUUID().toString()
-                val wv = createExtensionWebView(ext, "background", -1, token)
+                val wv = createExtensionWebView(ext, "background", -1, token, lifecycleEvent = event, lifecycleDetails = details)
                 backgroundWebViews[ext.id] = BackgroundHostEntry(wv, token)
                 val targetUrl = when {
                     !ext.background.page.isNullOrBlank() -> ext.resolveVirtualUrl(ext.background.page)
@@ -615,6 +630,8 @@ class ExtensionManager(private val context: Context) {
         tabId: Int,
         secretToken: String,
         hostContext: Context = context,
+        lifecycleEvent: String? = null,
+        lifecycleDetails: String = "{}",
         onCloseRequested: (() -> Unit)? = null
     ): WebView {
         val wv = WebView(hostContext)
@@ -720,12 +737,13 @@ class ExtensionManager(private val context: Context) {
                 return super.shouldInterceptRequest(view, request)
             }
 
+            private var pendingEvent = lifecycleEvent
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
-                if (contextType == "background") {
-                    emitEventToWebView(wv, ext.id, "background", "runtime.onInstalled", """{"reason":"install"}""")
-                    emitEventToWebView(wv, ext.id, "background", "runtime.onStartup", "{}")
-                }
+                val event = pendingEvent ?: return
+                pendingEvent = null
+                emitEventToWebView(wv, ext.id, "background", event, lifecycleDetails)
             }
         }
         return wv
@@ -941,22 +959,17 @@ class ExtensionManager(private val context: Context) {
         val enabledExts = _extensions.value.filter { it.enabled }
         if (enabledExts.isEmpty()) return
 
-        val matchedRules = mutableListOf<Pair<InstalledExtension, ContentScriptRule>>()
+        val matchedRules = mutableListOf<Triple<InstalledExtension, Int, ContentScriptRule>>()
         for (ext in enabledExts) {
             val allScripts = ext.contentScripts + dynamicContentScripts[ext.id].orEmpty().map { it.second }
-            for (rule in allScripts) {
-                val targetRunAt = if (runAt == "document_end" && rule.runAt == "document_idle") {
-                    "document_idle"
-                } else {
-                    rule.runAt
-                }
+            for ((index, rule) in allScripts.withIndex()) {
                 val matchesPhase = when (runAt) {
                     "document_start" -> rule.runAt == "document_start"
                     "document_end" -> rule.runAt == "document_end" || rule.runAt == "document_idle"
                     else -> rule.runAt == runAt
                 }
                 if (matchesPhase && ExtensionUrlMatcher.matchesRule(url, rule)) {
-                    matchedRules.add(ext to rule)
+                    matchedRules.add(Triple(ext, index, rule))
                 }
             }
         }
@@ -971,13 +984,15 @@ class ExtensionManager(private val context: Context) {
             """.trimIndent()
             webView.evaluateJavascript(ensureBridgeJs, null)
 
-            for ((ext, rule) in matchedRules) {
+            for ((ext, index, rule) in matchedRules) {
+                if (getExtensionById(ext.id) != ext) continue
+                val key = JSONObject.quote("${ext.uuid}:${ext.version}:$index")
                 // Inject CSS
                 for (cssRel in rule.css) {
                     val cssFile = File(ext.installDir, cssRel.trimStart('/'))
                     if (cssFile.exists()) {
                         val cssText = cssFile.readText(Charsets.UTF_8)
-                        injectCssIntoWebView(webView, cssText)
+                        injectCssIntoWebView(webView, cssText, "${ext.uuid}:${ext.version}:$index:$cssRel")
                     }
                 }
                 // Inject JS in isolated closure with browser & chrome scoped!
@@ -1007,6 +1022,7 @@ class ExtensionManager(private val context: Context) {
                     val wrapped = """
                         (function() {
                             try {
+                                if (!window.__neoBeginContentRule($key)) return;
                                 var __api = window.__neoCreateWebExtApi($metaJson, window.__NeoExtNative__, $tokenLiteral);
                                 if (!window.chrome) window.chrome = __api;
                                 if (!window.browser) window.browser = __api;
@@ -1026,10 +1042,12 @@ class ExtensionManager(private val context: Context) {
         }
     }
 
-    fun injectCssIntoWebView(webView: WebView, css: String) {
+    fun injectCssIntoWebView(webView: WebView, css: String, ruleKey: String? = null) {
+        val guard = ruleKey?.let { "if (!window.__neoBeginContentRule(${JSONObject.quote(it)})) return;" }.orEmpty()
         val quoted = JSONObject.quote(css)
         val js = """
             (function(){
+                $guard
                 var s = document.createElement('style');
                 s.textContent = $quoted;
                 (document.head || document.documentElement).appendChild(s);
@@ -1545,35 +1563,39 @@ class ExtensionManager(private val context: Context) {
                     }
 
                     "tabs.executeScript", "scripting.executeScript" -> {
-                        val ext = getExtensionById(extId)
+                        val ext = requireNotNull(getExtensionById(extId)) { "扩展未安装" }
+                        val modern = method == "scripting.executeScript"
+                        val target = args.getAsJsonObject("target")
                         val targetTabId = args.get("tabId")?.asInt
-                            ?: args.getAsJsonObject("target")?.get("tabId")?.asInt
+                            ?: target?.get("tabId")?.asInt
                             ?: (tabHost?.getActiveTabId() ?: -1)
+                        require(target?.get("allFrames")?.asBoolean != true &&
+                            target?.getAsJsonArray("frameIds")?.any { it.asInt != 0 } != true
+                        ) { "WebView 仅支持在主框架中运行脚本" }
                         val details = args.getAsJsonObject("details") ?: args
-                        val code = details.get("code")?.asString
                         val files = buildList {
                             details.get("file")?.asString?.let { add(it) }
                             details.getAsJsonArray("files")?.forEach { add(it.asString) }
                         }
                         val jsToRun = buildString {
-                            if (!code.isNullOrBlank()) append(code).append("\n")
-                            if (ext != null) {
-                                files.forEach { rel ->
-                                    val f = File(ext.installDir, rel.trimStart('/'))
-                                    if (f.exists()) append(f.readText(Charsets.UTF_8)).append("\n")
-                                }
+                            details.get("code")?.asString?.let { appendLine(it) }
+                            val root = File(ext.installDir).canonicalFile
+                            files.forEach { rel ->
+                                val f = File(root, rel.trimStart('/')).canonicalFile
+                                require(f.startsWith(root) && f.isFile) { "未找到扩展脚本 $rel" }
+                                appendLine(f.readText(Charsets.UTF_8))
                             }
                         }
-                        if (jsToRun.isNotBlank()) {
-                            val resDef = CompletableDeferred<String?>()
-                            mainHandler.post {
-                                tabHost?.evaluateScriptInTab(targetTabId, jsToRun) { r -> resDef.complete(r) }
-                            }
-                            val res = resDef.await() ?: "null"
-                            callback("[$res]", null)
-                        } else {
-                            callback("[]", null)
+                        require(jsToRun.isNotBlank()) { "缺少可执行的脚本" }
+                        val resDef = CompletableDeferred<String?>()
+                        mainHandler.post {
+                            val host = tabHost
+                            if (host == null) resDef.complete(null)
+                            else host.evaluateScriptInTab(targetTabId, jsToRun) { resDef.complete(it) }
                         }
+                        val res = withTimeoutOrNull(10_000L) { resDef.await() }
+                            ?: error("目标标签页不可用或脚本执行超时")
+                        callback(if (modern) """[{"frameId":0,"result":$res}]""" else "[$res]", null)
                     }
 
                     "tabs.insertCSS", "scripting.insertCSS" -> {

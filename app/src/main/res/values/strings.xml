@@ -20,6 +20,7 @@
     <string name="detected_addon">检测到 Firefox 扩展</string>
     <string name="addon_install_hint">可一键下载并安装到 Neo 浏览器</string>
     <string name="install_addon">安装插件</string>
+    <string name="update_addon">更新插件</string>
     <string name="ai_summarize">AI 总结</string>
     <string name="ai_smart">AI 智能</string>
     <string name="find_in_page_hint">页内查找...</string>
@@ -90,8 +91,8 @@
     <string name="ai_auto_prompt">长文自动弹出 AI 总结按钮</string>
     <string name="home_pill_badge">主页内核药丸</string>
     <string name="bottom_glass_opacity">底栏液态玻璃不透明度</string>
-    <string name="dock_button_scale">底栏按键大小</string>
-    <string name="top_bar_mode">底栏移到顶部（类 Chrome）</string>
+    <string name="dock_button_scale">工具栏按钮大小</string>
+    <string name="top_bar_mode">地址栏置顶</string>
     <string name="app_language">界面语言</string>
     <string name="lang_system">跟随系统</string>
     <string name="lang_zh">简体中文</string>

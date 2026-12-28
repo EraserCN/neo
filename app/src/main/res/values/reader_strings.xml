@@ -1,0 +1,7 @@
+<resources>
+    <string name="reader_mode">阅读模式</string>
+    <string name="reader_auto_prompt">长文自动提示阅读模式</string>
+    <string name="reader_unavailable">此页未找到适合阅读的正文</string>
+    <string name="reader_need_plugin">请先更新 Gecko 内核插件以使用阅读模式</string>
+    <string name="reader_loading">正在提取正文…</string>
+</resources>

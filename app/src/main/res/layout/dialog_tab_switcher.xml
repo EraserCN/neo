@@ -10,7 +10,7 @@
         android:layout_width="36dp"
         android:layout_height="4dp"
         android:layout_gravity="center_horizontal"
-        android:layout_marginBottom="12dp"
+        android:layout_marginBottom="8dp"
         android:background="@color/neo_divider" />
 
     <LinearLayout
@@ -18,7 +18,8 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="18dp"
+        android:paddingStart="18dp"
+        android:paddingEnd="8dp"
         android:paddingBottom="10dp">
 
         <TextView
@@ -28,7 +29,9 @@
             android:layout_weight="1"
             android:text="标签页 (1)"
             android:textColor="@color/neo_on_surface"
-            android:textSize="20sp"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:textSize="18sp"
             android:textStyle="bold" />
 
         <com.google.android.material.button.MaterialButton
@@ -38,7 +41,9 @@
             android:layout_height="wrap_content"
             android:insetTop="0dp"
             android:insetBottom="0dp"
-            android:minHeight="36dp"
+            android:minHeight="44dp"
+            android:paddingHorizontal="10dp"
+            android:minWidth="0dp"
             android:text="@string/restore_closed"
             android:textSize="12sp"
             android:visibility="gone" />
@@ -50,7 +55,9 @@
             android:layout_height="wrap_content"
             android:insetTop="0dp"
             android:insetBottom="0dp"
-            android:minHeight="36dp"
+            android:minHeight="44dp"
+            android:paddingHorizontal="10dp"
+            android:minWidth="0dp"
             android:text="@string/close_all"
             android:textColor="@color/neo_danger"
             android:textSize="12sp" />

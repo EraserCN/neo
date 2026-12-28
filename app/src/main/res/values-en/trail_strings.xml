@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="trail_title">Tab history</string>
+    <string name="trail_private_title">Private tab history</string>
+    <string name="trail_all">All history</string>
+    <string name="trail_empty">No pages visited in this tab yet</string>
+    <string name="trail_current">Current</string>
+    <string name="trail_back">Back %1$d</string>
+    <string name="trail_forward">Forward %1$d</string>
+    <string name="trail_changed">The page changed. Please select again.</string>
+</resources>
