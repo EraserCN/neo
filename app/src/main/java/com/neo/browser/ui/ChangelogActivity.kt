@@ -26,8 +26,17 @@ class ChangelogActivity : AppCompatActivity() {
 
     private val releaseHistory = listOf(
         ReleaseNote(
-            version = "v1.0.19",
+            version = "v1.0.20",
             tag = "当前版本",
+            items = listOf(
+                "修复 Gecko 下部分搜索结果和网站被误拦截、提示无法加载页面的问题。升级后自动清除旧版内置代理设置",
+                "Gecko 插件 v1.0.19 为链接、按钮和图片增加点击与长按高亮，并减少冷启动时首屏广告漏拦。请同时更新插件",
+                "改进系统 WebView 的广告过滤，减少网站自身脚本和接口被误拦截的情况"
+            )
+        ),
+        ReleaseNote(
+            version = "v1.0.19",
+            tag = "链接加载与返回",
             items = listOf(
                 "修复打开链接时短暂闪回主页的问题。新标签会立即显示目标地址和加载进度",
                 "从网页打开新标签后，加载中按返回可直接回到来源页。尚未打开的链接不会替换上次保存的网页"

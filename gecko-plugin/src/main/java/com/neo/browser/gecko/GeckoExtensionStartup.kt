@@ -30,6 +30,20 @@ internal class GeckoExtensionStartup(
     private var complete = false
     private val timeout = Runnable { release("timeout") }
     private var uBlockLoading = false
+    private var adGuardLoadingTitle: String? = null
+
+    private fun isBundledAdGuard(extension: WebExtension): Boolean =
+        extension.id == GeckoEngineRuntimeImpl.ADGUARD_ID && extension.metaData.version == "5.6.3.12"
+
+    // Bundled AdGuard starts its filter engine after onReady. It first publishes
+    // "name\nloading" to all tabs and replaces that status after engine.start().
+    // Compare the two states without depending on a locale. A missed update is
+    // covered by the existing bounded startup timeout.
+    fun onTabAction(extension: WebExtension, title: String?) {
+        if (complete || !isBundledAdGuard(extension) || title == null || '\n' !in title) return
+        if (adGuardLoadingTitle == null) adGuardLoadingTitle = title
+        else if (title != adGuardLoadingTitle) resolved(extension.id)
+    }
 
     // Gecko's onReady only means the manifest ran. uBO 1.78.x switches its
     // global action to *-loading.png before loading lists and restores the
@@ -73,7 +87,7 @@ internal class GeckoExtensionStartup(
     }
 
     override fun onReady(extension: WebExtension) {
-        if (extension.id != UBLOCK_ID) resolved(extension.id)
+        if (extension.id != UBLOCK_ID && !isBundledAdGuard(extension)) resolved(extension.id)
     }
     override fun onDisabled(extension: WebExtension) = resolved(extension.id)
     override fun onUninstalled(extension: WebExtension) = resolved(extension.id)
@@ -113,6 +127,7 @@ internal class GeckoExtensionStartup(
         EventDispatcher.getInstance().unregisterUiThreadListener(actionUpdates, ACTION_UPDATE)
         controller.setAddonManagerDelegate(null)
         ready.clear()
+        adGuardLoadingTitle = null
         waiting = null
         pending.clear()
     }

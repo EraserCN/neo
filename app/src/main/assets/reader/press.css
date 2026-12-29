@@ -1,0 +1,16 @@
+/* Gecko's native :active follows tap, long press, scroll and cancellation.
+   A page's own link color often masks the only default press indicator. */
+@media (any-pointer: coarse) and (forced-colors: none) {
+    :where(
+        :any-link, button, summary, label[for],
+        img:not(:any-link img, button img, [role="button"] img),
+        input:is([type="button" i], [type="submit" i], [type="reset" i], [type="image" i]),
+        [role="link"], [role="button"], [role="tab"], [role="menuitem"], [role="switch"],
+        [onclick]:not(html, body)
+    ):active:not(:disabled, [aria-disabled="true"], [aria-disabled="true"] *,
+                 [contenteditable], [contenteditable] *, :focus-visible) {
+        box-shadow: inset 0 0 0 100vmax color-mix(in srgb, currentColor 16%, transparent) !important;
+        outline: 2px solid color-mix(in srgb, currentColor 32%, transparent) !important;
+        outline-offset: -2px !important;
+    }
+}

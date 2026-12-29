@@ -1,17 +1,12 @@
 package com.neo.browser.browser
 
 import android.content.Context
-import android.net.Uri
 import android.webkit.WebResourceResponse
 import com.neo.browser.engine.EngineAdFilter
 import java.io.ByteArrayInputStream
 import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * System WebView 请求级拦截入口：
- * 结合 [EngineAdFilter] 与嵌入式 AdGuard 完整中英文规则集（195k+ 域名），
- * 开关与 Gecko 版 AdGuard 保持一致（adBlockEnabled）。
- */
+/** WebView only. Gecko evaluates the original, contextual rules through its extensions. */
 object AdBlocker {
 
     private val initialized = AtomicBoolean(false)
@@ -54,19 +49,26 @@ object AdBlocker {
 
     private val ADGUARD_URL_KEYWORDS = arrayOf(
         "/pagead/", "/adservice/", "/adserver/", "/adsystem/",
-        "doubleclick.net/gampad", "googlesyndication.com/pagead",
         "/beacon.js", "/ad_status.js", "/popunder", "/vast.xml"
     )
 
-    fun isAdUrl(url: String): Boolean {
-        if (EngineAdFilter.isAdUrl(url)) return true
-        val lower = url.lowercase()
-        if (ADGUARD_URL_KEYWORDS.any { lower.contains(it) }) return true
-        val host = runCatching { Uri.parse(lower).host }.getOrNull() ?: return false
-        val extra = fullDomains
-        var cur = host
+    internal fun shouldBlock(
+        host: String,
+        path: String,
+        pageHost: String,
+        isMainFrame: Boolean,
+        domains: Set<String> = fullDomains
+    ): Boolean {
+        if (isMainFrame || host.isBlank()) return false
+        val lowerPath = path.lowercase()
+        if (ADGUARD_URL_KEYWORDS.any { lowerPath.contains(it) }) return true
+        var cur = host.lowercase().trimEnd('.')
+        val page = pageHost.lowercase().trimEnd('.')
         while (cur.isNotEmpty()) {
-            if (ADGUARD_CORE_DOMAINS.contains(cur) || extra.contains(cur)) return true
+            if (cur in EngineAdFilter.blockedHosts || cur in ADGUARD_CORE_DOMAINS) return true
+            // The extracted list loses path, cookie and request-type qualifiers.
+            // A hit for the page's own domain must not break its scripts or API calls.
+            if (cur in domains && page.isNotEmpty() && page != cur && !page.endsWith(".$cur")) return true
             val dot = cur.indexOf('.')
             if (dot < 0) break
             cur = cur.substring(dot + 1)

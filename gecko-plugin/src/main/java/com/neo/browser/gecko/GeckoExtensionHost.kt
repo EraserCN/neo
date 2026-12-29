@@ -19,7 +19,8 @@ import java.lang.ref.WeakReference
 /** Gecko sends defaults to the extension delegate and per-tab overrides to a separate delegate. */
 internal class GeckoExtensionHost(
     private val runtime: GeckoRuntime,
-    private val application: Application
+    private val application: Application,
+    private val startup: GeckoExtensionStartup
 ) : WebExtension.ActionDelegate, Application.ActivityLifecycleCallbacks {
     private class Actions {
         var browser: WebExtension.Action? = null
@@ -141,6 +142,7 @@ internal class GeckoExtensionHost(
 
     override fun onBrowserAction(extension: WebExtension, session: GeckoSession?, action: WebExtension.Action) {
         update(extension.id, session) { browser = action }
+        if (session != null) startup.onTabAction(extension, action.title)
     }
 
     override fun onPageAction(extension: WebExtension, session: GeckoSession?, action: WebExtension.Action) {

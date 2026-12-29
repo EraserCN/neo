@@ -199,7 +199,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         ThemeAccentHelper.applyEngineAccentTheme(this)
         enableEdgeToEdge()
         app = application as NeoApp
-        com.neo.browser.browser.AdBlocker.init(this)
+        if (app.geckoRuntime == null) com.neo.browser.browser.AdBlocker.init(this)
         if (AppLockManager.needsDataRecovery(this)) {
             recoverSealedData()
             return
@@ -263,13 +263,6 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         articleActions = ArticleActions(this, binding, ::currentTab, ::loadInActiveTab, ::startAiPageSummary)
 
         blockedAdsCount = app.browserRepository.settings.value.blockedAdsTotal
-
-        // Gecko 本地代理拦截计数 → 复用已有拦截计数 UI/落盘管线
-        com.neo.browser.browser.GeckoAdProxy.blockedListener = { url ->
-            if (!isFinishing && !isDestroyed) {
-                runOnUiThread { onBlockedAdIncrement() }
-            }
-        }
 
         setupInsets()
         app.extensionManager.tabHost = this
@@ -4429,7 +4422,6 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     override fun onDestroy() {
         sessionReady = false
         if (::articleActions.isInitialized) articleActions.reset()
-        com.neo.browser.browser.GeckoAdProxy.blockedListener = null
         unsubscribeExtensions?.invoke()
         if (app.extensionManager.tabHost === this) app.extensionManager.tabHost = null
         mediaPollRunning = false

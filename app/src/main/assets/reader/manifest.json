@@ -1,12 +1,18 @@
 {
   "manifest_version": 2,
   "name": "Neo Reader",
-  "version": "1.0",
+  "version": "1.1.1",
   "browser_specific_settings": {
     "gecko": { "id": "reader@neo.local" }
   },
   "permissions": ["geckoViewAddons", "nativeMessaging", "nativeMessagingFromContent"],
   "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "css": ["press.css"],
+      "run_at": "document_start",
+      "all_frames": true
+    },
     {
       "matches": ["http://*/*", "https://*/*"],
       "js": ["Readability.js", "reader.js", "bridge.js"],

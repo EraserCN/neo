@@ -41,7 +41,7 @@ class WebViewTabSurface(
 
     override val engineType: EngineType = EngineType.WEBVIEW
 
-    private var currentSettings = EngineSettings(
+    @Volatile private var currentSettings = EngineSettings(
         userAgent = null,
         javaScriptEnabled = true,
         blockImages = false,
@@ -51,7 +51,13 @@ class WebViewTabSurface(
         isIncognito = isIncognito
     )
 
-    private var currentPageUrl: String = BrowserTab.HOME_URL
+    @Volatile private var currentPageHost: String = ""
+    @Volatile private var currentPageUrl: String = BrowserTab.HOME_URL
+        set(value) {
+            if (field == value) return
+            currentPageHost = Uri.parse(value).host.orEmpty()
+            field = value
+        }
     private var isHomeState: Boolean = true
 
     val webView: WebView = createWebView(context)
@@ -293,7 +299,13 @@ class WebViewTabSurface(
                     }
                 }
 
-                if (currentSettings.adBlockEnabled && !request.isForMainFrame && AdBlocker.isAdUrl(url)) {
+                if (currentSettings.adBlockEnabled && AdBlocker.shouldBlock(
+                        host = request.url.host.orEmpty(),
+                        path = request.url.encodedPath.orEmpty(),
+                        pageHost = currentPageHost,
+                        isMainFrame = request.isForMainFrame
+                    )
+                ) {
                     callbacks.onBlockedAdIncrement()
                     return AdBlocker.emptyResponse()
                 }

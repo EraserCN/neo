@@ -29,7 +29,7 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime, GeckoExtensionActions {
 
     companion object {
         private const val TAG = "GeckoExt"
-        private const val ADGUARD_ID = "adguardadblocker@adguard.com"
+        internal const val ADGUARD_ID = "adguardadblocker@adguard.com"
         private const val BUNDLED_PREFS = "gecko_bundled_extensions"
         private const val INSTALLED_XPIS = "gecko_installed_xpis"
     }
@@ -58,7 +58,7 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime, GeckoExtensionActions {
         val rt = GeckoRuntime.create(appContext, settings)
         runtime = rt
         extensionStartup = GeckoExtensionStartup(rt.webExtensionController, mainHandler)
-        extensions = GeckoExtensionHost(rt, appContext.applicationContext as Application)
+        extensions = GeckoExtensionHost(rt, appContext.applicationContext as Application, extensionStartup)
         // GeckoView WebAuthn / passkey: GMS hands back a PendingIntent that must
         // be launched for result; without an ActivityDelegate GeckoRuntime throws
         // "No delegate attached" and the credential UI never shows. The transparent
@@ -424,8 +424,7 @@ class GeckoEngineRuntimeImpl : GeckoEngineRuntime, GeckoExtensionActions {
      */
     private fun ensureDebugConfig(ctx: Context): File {
         val f = File(ctx.filesDir, "gecko_debug_config.yml")
-        // 仅在文件不存在时写基础配置作独立兜底；完整配置（含拦截代理）由 app 侧
-        // NeoApp.writeGeckoDebugConfig 每次启动覆盖写入。
+        // 仅在文件不存在时写入基础配置。网络请求走 Gecko 的正常连接路径。
         if (!f.exists()) {
             // 注意：GeckoView DebugConfig 要求扁平 "key: value" 格式，
             // 嵌套 "value:" 会被序列化成垃圾串导致 pref 不生效。
