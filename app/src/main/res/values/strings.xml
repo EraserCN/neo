@@ -90,6 +90,11 @@
     <string name="dark_whitelist">深色模式网页白名单</string>
     <string name="ai_auto_prompt">长文自动弹出 AI 总结按钮</string>
     <string name="home_pill_badge">主页内核药丸</string>
+    <string name="home_rabbit">主页像素白兔</string>
+    <string name="home_round_icons">快捷链接使用大圆形图标</string>
+    <string name="home_add_shortcut">添加快捷方式</string>
+    <string name="home_add">添加</string>
+    <string name="matrix_home_icon_tint">首页和书签图标使用 Matrix 绿色</string>
     <string name="bottom_glass_opacity">底栏液态玻璃不透明度</string>
     <string name="dock_button_scale">工具栏按钮大小</string>
     <string name="top_bar_mode">地址栏置顶</string>

@@ -26,8 +26,16 @@ class ChangelogActivity : AppCompatActivity() {
 
     private val releaseHistory = listOf(
         ReleaseNote(
-            version = "v1.0.20",
+            version = "v1.0.21",
             tag = "当前版本",
+            items = listOf(
+                "首页快捷方式和书签从网站获取并缓存原始图标。首页可选更大的圆形图标背景",
+                "优化网页深色模式与白名单的切换，加载时的背景色跟随网页配色"
+            )
+        ),
+        ReleaseNote(
+            version = "v1.0.20",
+            tag = "网页加载与按压反馈",
             items = listOf(
                 "修复 Gecko 下部分搜索结果和网站被误拦截、提示无法加载页面的问题。升级后自动清除旧版内置代理设置",
                 "Gecko 插件 v1.0.19 为链接、按钮和图片增加点击与长按高亮，并减少冷启动时首屏广告漏拦。请同时更新插件",

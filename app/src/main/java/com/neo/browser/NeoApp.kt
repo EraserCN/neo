@@ -15,11 +15,13 @@ import com.neo.browser.engine.EngineType
 import com.neo.browser.engine.GeckoEngineRuntime
 import com.neo.browser.engine.GeckoPluginLoader
 import com.neo.browser.engine.migrateLegacyGeckoConfig
+import com.neo.browser.engine.setLightPagePreference
 import com.neo.browser.extensions.ExtensionManager
-import com.neo.browser.ui.AboutActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class NeoApp : Application() {
@@ -78,9 +80,6 @@ class NeoApp : Application() {
         faviconManager = FaviconManager(this)
         com.neo.browser.browser.BrowserTab.clearAllStaleCache(this)
 
-        if (!browserRepository.settings.value.matrixThemeEnabled) {
-            AboutActivity.setMatrixThemeUnlocked(this, false)
-        }
         com.neo.browser.data.LocaleHelper.applyAppLanguage(browserRepository.settings.value.appLanguage)
         com.neo.browser.browser.DarkReaderEngine.applyAppNightMode(browserRepository.settings.value)
 
@@ -97,6 +96,13 @@ class NeoApp : Application() {
                     migrateLegacyGeckoConfig(filesDir)
                     runtime.initialize(this)
                     geckoRuntime = runtime
+                    appScope.launch {
+                        // Per-site exceptions are applied by Dark Reader, never globally in Gecko.
+                        browserRepository.settings
+                            .map { !it.adaptiveDarkModeEnabled && !it.forcePageDark }
+                            .distinctUntilChanged()
+                            .collect { runtime.setLightPagePreference(it) }
+                    }
                     android.util.Log.i("NeoDiag", "NeoApp geckoRuntime initialized")
                 } catch (t: Throwable) {
                     android.util.Log.e("NeoDiag", "NeoApp runtime.initialize FAILED", t)

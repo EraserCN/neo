@@ -323,13 +323,22 @@ class BookmarksHistoryActivity : AppCompatActivity() {
             h.btnMore.setOnClickListener { showActions(page) }
 
             h.ivSite.backgroundTintList = ColorStateList.valueOf(if (matrix) MatrixThemeManager.BG_CARD else getColor(R.color.neo_surface_card))
+            h.ivSite.clearColorFilter()
             h.ivSite.setImageResource(if (page.time == null) R.drawable.ic_bookmark else R.drawable.ic_history)
             h.ivSite.imageTintList = ColorStateList.valueOf(muted)
             holder.iconJob?.cancel()
             // History must never contact visited sites to refresh their icons.
             holder.iconJob = lifecycleScope.launch {
-                val icon = withContext(Dispatchers.IO) { app.faviconManager.getCachedFavicon(page.url) } ?: return@launch
+                val bookmark = page.time == null
+                val icon = if (bookmark) {
+                    app.faviconManager.fetchFavicon(page.url)
+                } else {
+                    withContext(Dispatchers.IO) { app.faviconManager.getCachedFavicon(page.url) }
+                } ?: return@launch
                 h.ivSite.imageTintList = null
+                h.ivSite.colorFilter = if (bookmark && HomeIconStyle(repo.settings.value).tinted) {
+                    MatrixThemeManager.siteIconFilter
+                } else null
                 h.ivSite.setImageBitmap(icon)
             }
         }

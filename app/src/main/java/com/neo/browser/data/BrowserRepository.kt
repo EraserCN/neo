@@ -30,6 +30,7 @@ class BrowserRepository(context: Context) {
     private val _speedDials = MutableStateFlow<List<SpeedDialItem>>(emptyList())
     val speedDials: StateFlow<List<SpeedDialItem>> = _speedDials.asStateFlow()
 
+    internal val matrixAccess = MatrixAccess.open(context)
     private val _settings = MutableStateFlow(BrowserSettings())
     val settings: StateFlow<BrowserSettings> = _settings.asStateFlow()
 
@@ -58,10 +59,11 @@ class BrowserRepository(context: Context) {
                 object : TypeToken<List<SpeedDialItem>>() {}.type
             ) ?: defaultSpeedDials().also { saveSpeedDialsLocked(it) }
 
-            _settings.value = readJson(
+            val saved = readJson<BrowserSettings>(
                 settingsFile,
                 BrowserSettings::class.java
             ) ?: BrowserSettings()
+            _settings.value = matrixAccess.restore(saved)
         }
     }
 
@@ -322,15 +324,12 @@ class BrowserRepository(context: Context) {
         }
     }
 
-    fun addSpeedDial(title: String, url: String, colorHex: String = "#2563EB") {
+    fun addSpeedDial(title: String, url: String) {
         synchronized(lock) {
             val cleanUrl = if (url.startsWith("http://") || url.startsWith("https://")) url else "https://$url"
-            val badge = title.trim().take(1).ifEmpty { "网" }
             val updated = _speedDials.value + SpeedDialItem(
                 title = title.ifBlank { cleanUrl },
-                url = cleanUrl,
-                badgeText = badge,
-                colorHex = colorHex
+                url = cleanUrl
             )
             _speedDials.value = updated
             saveSpeedDialsLocked(updated)
@@ -351,7 +350,11 @@ class BrowserRepository(context: Context) {
 
     fun updateSettings(transform: (BrowserSettings) -> BrowserSettings) {
         synchronized(lock) {
-            val updated = transform(_settings.value)
+            val current = _settings.value
+            val updated = transform(current)
+            if (updated.matrixThemeEnabled != current.matrixThemeEnabled &&
+                !matrixAccess.setEnabled(updated.matrixThemeEnabled)
+            ) return
             _settings.value = updated
             writeJson(settingsFile, updated)
         }
@@ -369,18 +372,13 @@ class BrowserRepository(context: Context) {
     )
 
     private fun defaultSpeedDials(): List<SpeedDialItem> = listOf(
-        SpeedDialItem(
-            title = "Firefox插件",
-            url = "https://addons.mozilla.org/zh-CN/android/",
-            badgeText = "Fx",
-            colorHex = "#FF7139"
-        ),
-        SpeedDialItem(title = "百度", url = "https://www.baidu.com", badgeText = "度", colorHex = "#2932E1"),
-        SpeedDialItem(title = "必应", url = "https://cn.bing.com", badgeText = "Bing", colorHex = "#008373"),
-        SpeedDialItem(title = "哔哩哔哩", url = "https://m.bilibili.com", badgeText = "B", colorHex = "#FB7299"),
-        SpeedDialItem(title = "知乎", url = "https://www.zhihu.com", badgeText = "知", colorHex = "#0066FF"),
-        SpeedDialItem(title = "GitHub", url = "https://github.com", badgeText = "Git", colorHex = "#24292F"),
-        SpeedDialItem(title = "微博", url = "https://m.weibo.cn", badgeText = "微", colorHex = "#E6162D"),
-        SpeedDialItem(title = "IT之家", url = "https://m.ithome.com", badgeText = "IT", colorHex = "#D22222")
+        SpeedDialItem(title = "Firefox插件", url = "https://addons.mozilla.org/zh-CN/android/"),
+        SpeedDialItem(title = "百度", url = "https://www.baidu.com"),
+        SpeedDialItem(title = "必应", url = "https://cn.bing.com"),
+        SpeedDialItem(title = "哔哩哔哩", url = "https://m.bilibili.com"),
+        SpeedDialItem(title = "知乎", url = "https://www.zhihu.com"),
+        SpeedDialItem(title = "GitHub", url = "https://github.com"),
+        SpeedDialItem(title = "微博", url = "https://m.weibo.cn"),
+        SpeedDialItem(title = "IT之家", url = "https://m.ithome.com")
     )
 }

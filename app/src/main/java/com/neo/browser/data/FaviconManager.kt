@@ -3,22 +3,33 @@ package com.neo.browser.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.net.Uri
+import android.os.SystemClock
 import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
-import java.util.concurrent.ConcurrentHashMap
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 class FaviconManager(context: Context) {
 
     private val cacheDir = File(context.filesDir, "favicons").apply { mkdirs() }
     private val memoryCache = LruCache<String, Bitmap>(48)
-    private val failedHosts = ConcurrentHashMap.newKeySet<String>()
+    private val retryAfter = LruCache<String, Long>(48)
+    // Limit scrolling bursts and coalesce concurrent binds for the same site.
+    private val requests = Semaphore(5)
+    private val locks = Array(32) { Mutex() }
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -35,143 +46,95 @@ class FaviconManager(context: Context) {
     }
 
     fun getCachedFavicon(url: String): Bitmap? {
-        val host = extractHost(url) ?: return null
-        memoryCache.get(host)?.let { return it }
-        val file = File(cacheDir, "${sanitize(host)}.png")
-        if (file.exists()) {
-            val bmp = BitmapFactory.decodeFile(file.absolutePath)
-            if (bmp != null) {
-                memoryCache.put(host, bmp)
-                return bmp
-            }
-        }
-        return null
+        val key = url.toHttpUrlOrNull()?.let(SiteIcons::key) ?: return null
+        return cached(key)
+    }
+
+    private fun cached(key: String): Bitmap? {
+        memoryCache.get(key)?.let { return it }
+        val file = File(cacheDir, "$key.png")
+        if (!file.isFile) return null
+        val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return null
+        memoryCache.put(key, bitmap)
+        return bitmap
     }
 
     fun saveFavicon(url: String, bitmap: Bitmap) {
-        val host = extractHost(url) ?: return
-        memoryCache.put(host, bitmap)
-        failedHosts.remove(host)
+        val key = url.toHttpUrlOrNull()?.let(SiteIcons::key) ?: return
+        memoryCache.put(key, bitmap)
+        retryAfter.remove(key)
         try {
-            val file = File(cacheDir, "${sanitize(host)}.png")
-            FileOutputStream(file).use { out ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+            FileOutputStream(File(cacheDir, "$key.png")).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
             }
-        } catch (_: Exception) {
+        } catch (_: IOException) {
+            // The in-memory icon remains usable when disk storage is unavailable.
         }
     }
 
-    suspend fun fetchFavicon(url: String): Bitmap? = withContext(Dispatchers.IO) {
-        getCachedFavicon(url)?.let { return@withContext it }
-        val host = extractHost(url) ?: return@withContext null
-        if (host in failedHosts) return@withContext null
-
-        val uri = try { Uri.parse(url) } catch (_: Exception) { null }
-        val scheme = uri?.scheme?.takeIf { it == "http" || it == "https" } ?: "https"
-        val baseOrigin = "$scheme://$host"
-
-        // 1. Try parsing <link rel="icon"> / <link rel="apple-touch-icon"> from HTML
-        val iconUrlFromHtml = discoverIconFromHtml(url, baseOrigin)
-        if (iconUrlFromHtml != null) {
-            downloadBitmap(iconUrlFromHtml)?.let { bmp ->
-                saveFavicon(url, bmp)
-                return@withContext bmp
+    suspend fun fetchFavicon(url: String): Bitmap? {
+        val page = url.toHttpUrlOrNull() ?: return null
+        val key = SiteIcons.key(page)
+        memoryCache.get(key)?.let { return it }
+        return withContext(Dispatchers.IO) {
+            val lock = locks[(key.hashCode() and Int.MAX_VALUE) % locks.size]
+            lock.withLock {
+                cached(key)?.let { return@withLock it }
+                if ((retryAfter.get(key) ?: 0L) > SystemClock.elapsedRealtime()) return@withLock null
+                requests.withPermit {
+                    val bitmap = discoverIcons(page).firstNotNullOfOrNull { candidate ->
+                        currentCoroutineContext().ensureActive()
+                        downloadBitmap(candidate)
+                    }
+                    if (bitmap != null) saveFavicon(url, bitmap)
+                    else retryAfter.put(key, SystemClock.elapsedRealtime() + 30_000L)
+                    bitmap
+                }
             }
         }
-
-        // 2. Fallback to /favicon.ico
-        downloadBitmap("$baseOrigin/favicon.ico")?.let { bmp ->
-            saveFavicon(url, bmp)
-            return@withContext bmp
-        }
-
-        failedHosts.add(host)
-        null
     }
 
-    private fun discoverIconFromHtml(pageUrl: String, baseOrigin: String): String? {
+    private fun request(url: HttpUrl) = Request.Builder()
+        .url(url)
+        .header(
+            "User-Agent",
+            "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        )
+        .build()
+
+    private fun discoverIcons(page: HttpUrl): List<HttpUrl> {
         return try {
-            val req = Request.Builder()
-                .url(pageUrl)
-                .header(
-                    "User-Agent",
-                    "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-                )
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                val contentType = resp.header("Content-Type").orEmpty()
-                if (!contentType.contains("html", ignoreCase = true) && contentType.isNotEmpty()) {
-                    return null
-                }
-                val stream = resp.body?.byteStream() ?: return null
-                val buf = ByteArray(24 * 1024)
-                var total = 0
-                while (total < buf.size) {
-                    val read = stream.read(buf, total, buf.size - total)
-                    if (read <= 0) break
-                    total += read
-                }
-                val head = String(buf, 0, total, Charsets.UTF_8)
-                val linkRegex = Regex("<link\\b[^>]*>", RegexOption.IGNORE_CASE)
-                var bestHref: String? = null
-                var bestPriority = 0
-                for (match in linkRegex.findAll(head)) {
-                    val tag = match.value
-                    val rel = Regex("rel\\s*=\\s*[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
-                        .find(tag)?.groupValues?.get(1)?.lowercase() ?: continue
-                    val href = Regex("href\\s*=\\s*[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
-                        .find(tag)?.groupValues?.get(1)?.trim() ?: continue
-                    val priority = when {
-                        rel.contains("apple-touch-icon") -> 3
-                        rel == "icon" || rel == "shortcut icon" -> 2
-                        rel.contains("icon") -> 1
-                        else -> 0
-                    }
-                    if (priority > bestPriority && !href.startsWith("data:")) {
-                        bestPriority = priority
-                        bestHref = href
-                    }
-                }
-                bestHref?.let { resolveHref(it, baseOrigin) }
+            client.newCall(request(page)).execute().use { response ->
+                val type = response.header("Content-Type").orEmpty()
+                val head = if (response.isSuccessful && (type.isEmpty() || type.contains("html", ignoreCase = true))) {
+                    response.peekBody(64 * 1024L).string()
+                } else ""
+                SiteIcons.candidates(response.request.url, head, page)
             }
-        } catch (_: Exception) {
+        } catch (_: IOException) {
+            SiteIcons.candidates(page, "")
+        }
+    }
+
+    private fun downloadBitmap(url: HttpUrl): Bitmap? {
+        return try {
+            client.newCall(request(url)).execute().use { response ->
+                if (!response.isSuccessful) return null
+                val limit = 2 * 1024 * 1024
+                val bytes = response.peekBody(limit + 1L).bytes()
+                if (bytes.isEmpty() || bytes.size > limit) return null
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                if (bounds.outWidth !in 1..2048 || bounds.outHeight !in 1..2048) return null
+                bounds.inJustDecodeBounds = false
+                bounds.inSampleSize = 1
+                while (maxOf(bounds.outWidth, bounds.outHeight) / bounds.inSampleSize > 256) {
+                    bounds.inSampleSize *= 2
+                }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            }
+        } catch (_: IOException) {
             null
         }
     }
-
-    private fun resolveHref(href: String, baseOrigin: String): String {
-        return when {
-            href.startsWith("http://") || href.startsWith("https://") -> href
-            href.startsWith("//") -> "https:$href"
-            href.startsWith("/") -> "$baseOrigin$href"
-            else -> "$baseOrigin/$href"
-        }
-    }
-
-    private fun downloadBitmap(iconUrl: String): Bitmap? {
-        return try {
-            val req = Request.Builder()
-                .url(iconUrl)
-                .header(
-                    "User-Agent",
-                    "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
-                )
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                val bytes = resp.body?.bytes() ?: return null
-                if (bytes.isEmpty() || bytes.size > 2 * 1024 * 1024) return null
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun extractHost(url: String): String? =
-        try { Uri.parse(url).host?.lowercase()?.takeIf { it.isNotBlank() } } catch (_: Exception) { null }
-
-    private fun sanitize(host: String): String =
-        host.replace(Regex("[^a-zA-Z0-9._-]"), "_")
 }

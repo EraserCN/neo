@@ -121,6 +121,8 @@
                     android:orientation="vertical">
 
                     <ImageView
+                        android:id="@+id/ivBrandIcon"
+                        android:contentDescription="@null"
                         android:layout_width="60dp"
                         android:layout_height="60dp"
                         android:src="@drawable/ic_neo_brand" />
@@ -134,14 +136,28 @@
                         android:scaleType="fitCenter"
                         android:src="@drawable/ic_neo_matrix_text" />
 
-                    <com.neo.browser.ui.PillEngineBadgeView
-                        android:id="@+id/pillEngineBadge"
-                        android:layout_width="64dp"
+                    <FrameLayout
+                        android:id="@+id/homePillRow"
+                        android:layout_width="match_parent"
                         android:layout_height="30dp"
-                        android:layout_marginTop="8dp"
-                        android:clickable="true"
-                        android:contentDescription="内核标志"
-                        android:focusable="true" />
+                        android:layout_marginTop="8dp">
+
+                        <com.neo.browser.ui.PixelRabbitView
+                            android:id="@+id/homeRabbit"
+                            android:layout_width="match_parent"
+                            android:layout_height="match_parent"
+                            android:importantForAccessibility="no"
+                            android:visibility="gone" />
+
+                        <com.neo.browser.ui.PillEngineBadgeView
+                            android:id="@+id/pillEngineBadge"
+                            android:layout_width="64dp"
+                            android:layout_height="match_parent"
+                            android:layout_gravity="center"
+                            android:clickable="true"
+                            android:contentDescription="@string/home_pill_badge"
+                            android:focusable="true" />
+                    </FrameLayout>
 
                     <!-- Home Weather + Ask AI Widget Row -->
                     <LinearLayout
@@ -263,6 +279,21 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:nestedScrollingEnabled="false" />
+
+                    <TextView
+                        android:id="@+id/btnAddShortcut"
+                        android:layout_width="wrap_content"
+                        android:layout_height="48dp"
+                        android:layout_gravity="center_horizontal"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:drawablePadding="5dp"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:paddingHorizontal="16dp"
+                        android:text="@string/home_add_shortcut"
+                        android:textSize="13sp"
+                        android:visibility="gone"
+                        app:drawableStartCompat="@drawable/ic_add" />
                 </LinearLayout>
 
                 <!-- Spacer adjusted dynamically so 2-row bookmarks fill the fold and rest stays below -->

@@ -55,12 +55,14 @@ object DarkReaderEngine {
         return mask == Configuration.UI_MODE_NIGHT_YES
     }
 
+    internal fun nightMode(settings: BrowserSettings): Int = when {
+        settings.forcePageDark -> AppCompatDelegate.MODE_NIGHT_YES
+        settings.adaptiveDarkModeEnabled -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+        else -> AppCompatDelegate.MODE_NIGHT_NO
+    }
+
     fun applyAppNightMode(settings: BrowserSettings) {
-        val targetMode = when {
-            settings.matrixThemeEnabled || settings.forceDarkWeb -> AppCompatDelegate.MODE_NIGHT_YES
-            settings.adaptiveDarkModeEnabled -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
-            else -> AppCompatDelegate.MODE_NIGHT_NO
-        }
+        val targetMode = nightMode(settings)
         if (AppCompatDelegate.getDefaultNightMode() != targetMode) {
             AppCompatDelegate.setDefaultNightMode(targetMode)
         }
@@ -89,23 +91,23 @@ object DarkReaderEngine {
         return fallback.lowercase().removePrefix("www.")
     }
 
-    fun resolveWebMode(context: Context, settings: BrowserSettings, url: String?): DarkWebMode {
-        if (url.isNullOrBlank() || url.startsWith("neo://") || url.startsWith("about:")) {
+    fun resolveWebMode(context: Context, settings: BrowserSettings, url: String?): DarkWebMode =
+        resolveWebMode(settings, url, isSystemNightMode(context))
+
+    internal fun resolveWebMode(settings: BrowserSettings, url: String?, systemNight: Boolean): DarkWebMode {
+        if (url == null || !(url.startsWith("https://", true) || url.startsWith("http://", true))) {
             return DarkWebMode.OFF
         }
-        if (isWhitelisted(url, settings.darkModeWhitelist)) {
-            return DarkWebMode.OFF
-        }
+        if (isWhitelisted(url, settings.darkModeWhitelist)) return DarkWebMode.OFF
         return when {
-            settings.matrixThemeEnabled -> DarkWebMode.MATRIX_GREEN
-            settings.forceDarkWeb -> DarkWebMode.STANDARD
-            settings.adaptiveDarkModeEnabled && isSystemNightMode(context) -> DarkWebMode.STANDARD
+            settings.forcePageDark && settings.matrixThemeEnabled -> DarkWebMode.MATRIX_GREEN
+            settings.forcePageDark || (settings.adaptiveDarkModeEnabled && systemNight) -> DarkWebMode.STANDARD
             else -> DarkWebMode.OFF
         }
     }
 
     fun applyToTab(context: Context, tab: BrowserTab, settings: BrowserSettings) {
-        if (tab.isHome) return
+        if (tab.isHome || tab.isHibernated) return
         val mode = resolveWebMode(context, settings, tab.currentUrl)
         val activateSnippet = when (mode) {
             DarkWebMode.OFF -> """

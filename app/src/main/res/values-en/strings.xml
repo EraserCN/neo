@@ -90,6 +90,11 @@
     <string name="dark_whitelist">Dark Mode Whitelist</string>
     <string name="ai_auto_prompt">Auto AI Summary Button</string>
     <string name="home_pill_badge">Homepage Engine Pill</string>
+    <string name="home_rabbit">Pixel rabbit on homepage</string>
+    <string name="home_round_icons">Large circular shortcut icons</string>
+    <string name="home_add_shortcut">Add shortcut</string>
+    <string name="home_add">Add</string>
+    <string name="matrix_home_icon_tint">Matrix green home and bookmark icons</string>
     <string name="bottom_glass_opacity">Bottom Bar Glass Opacity</string>
     <string name="dock_button_scale">Toolbar button size</string>
     <string name="top_bar_mode">Show address bar at top</string>

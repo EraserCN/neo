@@ -336,7 +336,7 @@ class BrowserTab(
                 javaScriptEnabled = settings.javaScriptEnabled,
                 blockImages = settings.blockImages,
                 textZoomPercent = settings.textZoomPercent,
-                forceDarkWeb = settings.forceDarkWeb,
+                forceDarkWeb = settings.forcePageDark && !DarkReaderEngine.isWhitelisted(currentUrl, settings.darkModeWhitelist),
                 adBlockEnabled = settings.adBlockEnabled,
                 isIncognito = isIncognito
             )

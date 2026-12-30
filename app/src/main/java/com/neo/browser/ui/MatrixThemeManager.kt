@@ -3,6 +3,7 @@ package com.neo.browser.ui
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.drawable.GradientDrawable
 import android.view.View
 import android.view.ViewGroup
@@ -32,6 +33,22 @@ object MatrixThemeManager {
     val TEXT_PRIMARY: Int = Color.parseColor("#E2FFEC")
     val TEXT_SECONDARY: Int = Color.parseColor("#7DD89E")
     val DIVIDER: Int = Color.parseColor("#16452A")
+
+    // Map brightness to emerald shades instead of flattening opaque icons into squares.
+    // The brand has a dark opaque tile. The search engine mark sits on the search bar.
+    val brandFilter by lazy { greenFilter(-28f, -12f, -7f, 1.18f) }
+    val searchEngineFilter by lazy { greenFilter(-38f, 112f, 31f, 0.60f) }
+
+    // Keep alpha and original shading, including detail within opaque favicon backgrounds.
+    val siteIconFilter by lazy { ColorMatrixColorFilter(siteIconColorMatrix()) }
+
+    private fun greenFilter(red: Float, green: Float, blue: Float, gain: Float) =
+        ColorMatrixColorFilter(floatArrayOf(
+            0.22f, 0.22f, 0.10f, 0f, red,
+            0.4f * gain, 0.42f * gain, 0.18f * gain, 0f, green,
+            0.25f, 0.26f, 0.11f, 0f, blue,
+            0f, 0f, 0f, 1f, 0f
+        ))
 
     fun createHudCardDrawable(
         context: Context,
@@ -131,6 +148,9 @@ object MatrixThemeManager {
     }
 
     fun styleMaterialSwitch(sw: MaterialSwitch, matrixEnabled: Boolean) {
+        if (!sw.text.isNullOrEmpty()) {
+            sw.setTextColor(if (matrixEnabled) TEXT_PRIMARY else ContextCompat.getColor(sw.context, R.color.neo_on_surface))
+        }
         val checkedStates = arrayOf(
             intArrayOf(android.R.attr.state_checked),
             intArrayOf()

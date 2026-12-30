@@ -1,6 +1,5 @@
 package com.neo.browser.ui
 
-import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Build
@@ -13,22 +12,6 @@ import com.neo.browser.NeoApp
 import com.neo.browser.databinding.ActivityAboutBinding
 
 class AboutActivity : AppCompatActivity() {
-
-    companion object {
-        private const val PREFS_NAME = "neo_easter_egg"
-        private const val KEY_MATRIX_UNLOCKED = "matrix_theme_unlocked"
-
-        fun isMatrixThemeUnlocked(context: Context): Boolean =
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .getBoolean(KEY_MATRIX_UNLOCKED, false)
-
-        fun setMatrixThemeUnlocked(context: Context, unlocked: Boolean) {
-            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .putBoolean(KEY_MATRIX_UNLOCKED, unlocked)
-                .apply()
-        }
-    }
 
     private lateinit var binding: ActivityAboutBinding
     private var logoTapCount = 0
@@ -47,7 +30,8 @@ class AboutActivity : AppCompatActivity() {
         val verName = pInfo.versionName ?: "1.0.8"
         binding.tvAboutVersion.text = "v$verName"
 
-        val settings = (application as NeoApp).browserRepository.settings.value
+        val repo = (application as NeoApp).browserRepository
+        val settings = repo.settings.value
         val matrixEnabled = settings.matrixThemeEnabled
 
         if (matrixEnabled) {
@@ -87,14 +71,14 @@ class AboutActivity : AppCompatActivity() {
 
         binding.ivAboutLogo.setOnClickListener {
             HapticHelper.tick(it)
-            if (isMatrixThemeUnlocked(this)) {
+            if (repo.matrixAccess.unlocked) {
                 Toast.makeText(this, "Matrix Mode 已解锁，可在设置中开启", Toast.LENGTH_SHORT).show()
                 return@setOnClickListener
             }
             logoTapCount++
             if (logoTapCount >= 5) {
                 binding.ivAboutLogo.isEnabled = false
-                setMatrixThemeUnlocked(this, true)
+                repo.matrixAccess.unlock()
                 HapticHelper.confirm(it)
                 binding.matrixIntroView.play {
                     if (!isFinishing && !isDestroyed) {

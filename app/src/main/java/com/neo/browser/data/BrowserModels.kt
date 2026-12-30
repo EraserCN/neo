@@ -75,9 +75,7 @@ data class HistoryItem(
 data class SpeedDialItem(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
-    val url: String,
-    val badgeText: String,
-    val colorHex: String
+    val url: String
 )
 
 data class BrowserSettings(
@@ -101,11 +99,14 @@ data class BrowserSettings(
     val readerAutoPromptEnabled: Boolean = true,
     val aiGlobalEnabled: Boolean = true,
     val showHomePillBadge: Boolean = true,
+    val showHomeRabbit: Boolean = false,
+    val roundSpeedDialIcons: Boolean = false,
     val bottomBarGlassOpacity: Int = 80,
     val dockButtonScalePercent: Int = 100,
     val topBarModeEnabled: Boolean = false,
     val appLanguage: String = "system",
     val matrixThemeEnabled: Boolean = false,
+    val matrixHomeIconTint: Boolean = true,
     val matrixCrtEnabled: Boolean = true,
     val matrixGlitchEnabled: Boolean = true,
     val passkeySupportEnabled: Boolean = false,
@@ -119,7 +120,15 @@ data class BrowserSettings(
     val fingerprintLockTimeoutSec: Int = 120,
     /** 累计拦截广告次数（持久化）。 */
     val blockedAdsTotal: Int = 0
-)
+) {
+    // Matrix owns the override while active. Keep the user's ordinary override intact.
+    val forcePageDark: Boolean
+        get() = if (matrixThemeEnabled) adaptiveDarkModeEnabled else forceDarkWeb
+
+    fun togglePageDark(): BrowserSettings =
+        if (matrixThemeEnabled) copy(adaptiveDarkModeEnabled = !adaptiveDarkModeEnabled)
+        else copy(forceDarkWeb = !forceDarkWeb)
+}
 
 /** 自定义过滤规则：host 为域名后缀匹配（如 youtube.com），selector 为 CSS 选择器。 */
 data class FilterRuleItem(

@@ -130,11 +130,13 @@ class SettingsActivity : AppCompatActivity() {
                 passkeyManageCount?.text = getString(R.string.passkey_count_fmt, com.neo.browser.passkey.PasskeyStore.listAll(this@SettingsActivity).size)
                 // customRules removed from settings UI
                 binding.swAdaptiveDark.isChecked = s.adaptiveDarkModeEnabled
-                binding.swDarkWeb.isChecked = s.forceDarkWeb
+                binding.swDarkWeb.isEnabled = !s.matrixThemeEnabled
+                binding.swDarkWeb.isChecked = s.forcePageDark
                 binding.tvDarkWhitelistCount.text = getString(R.string.whitelist_count_fmt, s.darkModeWhitelist.size)
                 binding.swAiAutoPrompt.isChecked = s.aiAutoPromptEnabled
                 binding.swReaderAutoPrompt.isChecked = s.readerAutoPromptEnabled
                 binding.swHomePillBadge.isChecked = s.showHomePillBadge
+                binding.swRoundSpeedDialIcons.isChecked = s.roundSpeedDialIcons
                 binding.swPasskeySupport.isChecked = s.passkeySupportEnabled
                 binding.tvLanguageValue.text = when (s.appLanguage) {
                     "en" -> getString(R.string.lang_en)
@@ -162,6 +164,10 @@ class SettingsActivity : AppCompatActivity() {
                     ThemeAccentHelper.resolveAccentColor(this@SettingsActivity, app)
                 )
                 binding.swMatrixTheme.isChecked = s.matrixThemeEnabled
+                binding.swMatrixHomeIconTint.isChecked = s.matrixHomeIconTint
+                binding.swMatrixHomeIconTint.isEnabled = s.matrixThemeEnabled
+                binding.swHomeRabbit.isChecked = s.showHomeRabbit
+                binding.swHomeRabbit.isEnabled = s.matrixThemeEnabled
                 binding.swMatrixCrt.isChecked = s.matrixCrtEnabled
                 binding.swMatrixGlitch.isChecked = s.matrixGlitchEnabled
                 binding.swMatrixCrt.isEnabled = s.matrixThemeEnabled
@@ -336,7 +342,7 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
         binding.swDarkWeb.setOnCheckedChangeListener { _, checked ->
-            if (repo.settings.value.forceDarkWeb != checked) {
+            if (!repo.settings.value.matrixThemeEnabled && repo.settings.value.forceDarkWeb != checked) {
                 repo.updateSettings { it.copy(forceDarkWeb = checked) }
                 DarkReaderEngine.applyAppNightMode(repo.settings.value)
             }
@@ -356,6 +362,11 @@ class SettingsActivity : AppCompatActivity() {
         binding.swHomePillBadge.setOnCheckedChangeListener { _, checked ->
             if (repo.settings.value.showHomePillBadge != checked) {
                 repo.updateSettings { it.copy(showHomePillBadge = checked) }
+            }
+        }
+        binding.swRoundSpeedDialIcons.setOnCheckedChangeListener { _, checked ->
+            if (repo.settings.value.roundSpeedDialIcons != checked) {
+                repo.updateSettings { it.copy(roundSpeedDialIcons = checked) }
             }
         }
         binding.swPasskeySupport.setOnCheckedChangeListener { _, checked ->
@@ -405,9 +416,20 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
         binding.swMatrixTheme.setOnCheckedChangeListener { _, checked ->
-            if (repo.settings.value.matrixThemeEnabled != checked) {
+            if (repo.matrixAccess.unlocked && repo.settings.value.matrixThemeEnabled != checked) {
                 repo.updateSettings { it.copy(matrixThemeEnabled = checked) }
+                binding.swMatrixTheme.isChecked = repo.settings.value.matrixThemeEnabled
                 DarkReaderEngine.applyAppNightMode(repo.settings.value)
+            }
+        }
+        binding.swMatrixHomeIconTint.setOnCheckedChangeListener { _, checked ->
+            if (repo.settings.value.matrixHomeIconTint != checked) {
+                repo.updateSettings { it.copy(matrixHomeIconTint = checked) }
+            }
+        }
+        binding.swHomeRabbit.setOnCheckedChangeListener { _, checked ->
+            if (repo.settings.value.showHomeRabbit != checked) {
+                repo.updateSettings { it.copy(showHomeRabbit = checked) }
             }
         }
         binding.swMatrixCrt.setOnCheckedChangeListener { _, checked ->
@@ -819,7 +841,7 @@ class SettingsActivity : AppCompatActivity() {
         super.onResume()
         refreshEngineUi(application as NeoApp)
         updatePasskeyUi()
-        val unlocked = AboutActivity.isMatrixThemeUnlocked(this)
+        val unlocked = (application as NeoApp).browserRepository.matrixAccess.unlocked
         val vis = if (unlocked) View.VISIBLE else View.GONE
         binding.tvMatrixThemeHeader.visibility = vis
         binding.cardMatrixTheme.visibility = vis

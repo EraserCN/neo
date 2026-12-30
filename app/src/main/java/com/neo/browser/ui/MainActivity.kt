@@ -51,6 +51,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.widget.TextViewCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.Lifecycle
 import androidx.recyclerview.widget.GridLayoutManager
@@ -572,8 +573,9 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
     }
 
     private fun setupStartPage() {
-        binding.rvSpeedDial.layoutManager = GridLayoutManager(this, 4)
+        binding.rvSpeedDial.layoutManager = GridLayoutManager(this, HomeIconStyle.COLUMNS)
         binding.rvSpeedDial.adapter = speedDialAdapter
+        binding.btnAddShortcut.setOnClickListener { promptAddSpeedDial() }
 
         binding.startSearchBox.setOnClickListener { openSearchOverlay() }
         binding.ivStartEngineIcon.setOnClickListener { anchor ->
@@ -658,6 +660,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
         binding.startPageOverlay.setOnScrollChangeListener { _, _, _, _, _ ->
             binding.matrixCrtOverlay.notifyScrolling()
+            binding.homeRabbit.updatePlayback()
             updateHomeDockSwap()
         }
 
@@ -1720,8 +1723,10 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             glitch = settings.matrixGlitchEnabled,
             visible = enabled
         )
-        binding.matrixBgView.setThemeEnabled(enabled)
-        speedDialAdapter.setMatrixTheme(enabled)
+        val iconStyle = HomeIconStyle(settings)
+        binding.ivBrandIcon.colorFilter = if (iconStyle.tinted) MatrixThemeManager.brandFilter else null
+        binding.ivStartEngineIcon.colorFilter = if (iconStyle.tinted) MatrixThemeManager.searchEngineFilter else null
+        speedDialAdapter.setStyle(iconStyle)
 
         if (enabled) {
             binding.rootContainer.setBackgroundColor(MatrixThemeManager.BG_CANVAS)
@@ -1745,6 +1750,9 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             binding.ivBrandTitle.clearColorFilter()
         }
 
+        binding.homePillRow.visibility =
+            if (settings.showHomePillBadge || settings.homeRabbitVisible) View.VISIBLE else View.GONE
+        binding.homeRabbit.visibility = if (settings.homeRabbitVisible) View.VISIBLE else View.GONE
         binding.pillEngineBadge.visibility = if (settings.showHomePillBadge) View.VISIBLE else View.GONE
         binding.pillEngineBadge.configure(
             isRedPill = (app.activeEngineType == com.neo.browser.engine.EngineType.GECKO),
@@ -1758,7 +1766,21 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             if (enabled) MatrixThemeManager.ACCENT_CYAN else primary
         )
 
-        MatrixThemeManager.applyCardColors(binding.cardSpeedDial, enabled, R.drawable.bg_card, cornerDp = 20f)
+        if (iconStyle.round) {
+            binding.cardSpeedDial.background = null
+            binding.cardSpeedDial.setPadding(0, 0, 0, 0)
+            val addColor = if (enabled) MatrixThemeManager.TEXT_SECONDARY else onMuted
+            binding.btnAddShortcut.setTextColor(addColor)
+            TextViewCompat.setCompoundDrawableTintList(
+                binding.btnAddShortcut, android.content.res.ColorStateList.valueOf(addColor)
+            )
+        } else {
+            MatrixThemeManager.applyCardColors(binding.cardSpeedDial, enabled, R.drawable.bg_card)
+            val d = resources.displayMetrics.density
+            val x = (8 * d).toInt()
+            val y = (10 * d).toInt()
+            binding.cardSpeedDial.setPadding(x, y, x, y)
+        }
         MatrixThemeManager.applyCardColors(binding.cardStartPrivacy, enabled, R.drawable.bg_card, cornerDp = 20f)
         MatrixThemeManager.applyReadableContrastTree(binding.cardStartPrivacy, enabled)
         MatrixThemeManager.applyCardColors(binding.cardStartExtensions, enabled, R.drawable.bg_card, cornerDp = 20f)
@@ -1866,6 +1888,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             app.browserRepository.settings.collectLatest { settings ->
                 DarkReaderEngine.applyAppNightMode(settings)
                 tabs.forEach { tab ->
+                    if (tab.isHibernated) return@forEach
                     tab.applySettings(settings)
                     if (!tab.isHome) {
                         DarkReaderEngine.applyToTab(this@MainActivity, tab, settings)
@@ -1875,6 +1898,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                 binding.ivStartEngineIcon.setImageResource(engineIconRes(engine))
                 binding.cardSpeedDial.visibility = if (settings.homepageShowSpeedDial) View.VISIBLE else View.GONE
                 applyMatrixTheme(settings)
+                currentTab()?.let { updatePageBackground(it, settings) }
                 applyDockButtonScale(settings)
                 applyTopBarMode(settings)
                 syncGeckoAdGuardToggle(settings.adBlockEnabled)
@@ -1883,19 +1907,6 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         lifecycleScope.launch {
             app.browserRepository.speedDials.collectLatest { list ->
                 speedDialAdapter.submit(list)
-                // Eagerly pre-fetch all speed dial favicons in background even before scrolling
-                list.forEach { dial ->
-                    if (app.faviconManager.getCachedFavicon(dial.url) == null) {
-                        launch(Dispatchers.IO) {
-                            val bmp = app.faviconManager.fetchFavicon(dial.url)
-                            if (bmp != null) {
-                                withContext(Dispatchers.Main) {
-                                    speedDialAdapter.notifyDataSetChanged()
-                                }
-                            }
-                        }
-                    }
-                }
             }
         }
         if (app.geckoRuntime == null) lifecycleScope.launch {
@@ -2105,9 +2116,22 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         }
     }
 
+    private fun updatePageBackground(tab: BrowserTab, settings: BrowserSettings) {
+        binding.matrixBgView.setThemeEnabled(settings.matrixThemeEnabled && tab.isHome)
+        val color = if (tab.isHome) Color.TRANSPARENT else {
+            when (DarkReaderEngine.resolveWebMode(this, settings, tab.currentUrl)) {
+                DarkReaderEngine.DarkWebMode.OFF -> Color.WHITE
+                DarkReaderEngine.DarkWebMode.STANDARD -> 0xFF121418.toInt()
+                DarkReaderEngine.DarkWebMode.MATRIX_GREEN -> 0xFF031209.toInt()
+            }
+        }
+        binding.webViewContainer.setBackgroundColor(color)
+    }
+
     private fun syncUiToActiveTab() {
         val tab = currentTab() ?: return
         val settings = app.browserRepository.settings.value
+        updatePageBackground(tab, settings)
         updateTabBadge()
 
         if (tab.isHome) {
@@ -2563,7 +2587,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
         }
 
         b.chipToggleIncognito.isChecked = tab?.isIncognito == true
-        b.chipToggleDarkWeb.isChecked = settings.forceDarkWeb
+        b.chipToggleDarkWeb.isChecked = settings.forcePageDark
         b.chipToggleDesktop.isChecked = tab?.isDesktopUaOverride == true
         b.chipToggleAdBlock.isChecked = settings.adBlockEnabled
         b.chipToggleNoImage.isChecked = settings.blockImages
@@ -2576,13 +2600,7 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             Toast.makeText(this, getString(R.string.toast_incognito_opened), Toast.LENGTH_SHORT).show()
         }
         b.chipToggleDarkWeb.setOnClickListener {
-            val next = !app.browserRepository.settings.value.forceDarkWeb
-            app.browserRepository.updateSettings { it.copy(forceDarkWeb = next) }
-            val updated = app.browserRepository.settings.value
-            DarkReaderEngine.applyAppNightMode(updated)
-            tab?.let { t ->
-                if (!t.isHome) DarkReaderEngine.applyToTab(this, t, updated)
-            }
+            app.browserRepository.updateSettings { it.togglePageDark() }
         }
         b.chipToggleDesktop.setOnClickListener {
             if (tab != null) {
@@ -2760,7 +2778,6 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
                     Toast.makeText(this, getString(R.string.toast_whitelist_manage_hint), Toast.LENGTH_SHORT).show()
                 } else {
                     val added = app.browserRepository.toggleDarkWhitelist(tab.currentUrl)
-                    DarkReaderEngine.applyToTab(this, tab, app.browserRepository.settings.value)
                     Toast.makeText(
                         this,
                         if (added) getString(R.string.toast_dark_whitelist_added) else getString(R.string.toast_dark_whitelist_removed),
@@ -3159,9 +3176,10 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     override fun onTabFaviconChanged(tabId: Int, icon: Bitmap?) {
         val tab = tabs.firstOrNull { it.id == tabId } ?: return
-        if (icon != null && !tab.isHome && !tab.isIncognito && tab.currentUrl.startsWith("http")) {
+        val pageUrl = tab.currentUrl
+        if (icon != null && !tab.isHome && !tab.isIncognito && pageUrl.startsWith("http")) {
             lifecycleScope.launch(Dispatchers.IO) {
-                app.faviconManager.saveFavicon(tab.currentUrl, icon)
+                app.faviconManager.saveFavicon(pageUrl, icon)
                 withContext(Dispatchers.Main) {
                     speedDialAdapter.notifyDataSetChanged()
                 }
@@ -3175,13 +3193,6 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
             resetAmoBanner()
             articleActions.reset()
             setVideoBarVisible(false)
-            val s = app.browserRepository.settings.value
-            val isSysDark = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
-                android.content.res.Configuration.UI_MODE_NIGHT_YES
-            val expectDark = s.matrixThemeEnabled || s.forceDarkWeb || (s.adaptiveDarkModeEnabled && isSysDark)
-            binding.webViewContainer.setBackgroundColor(
-                if (expectDark) Color.parseColor("#121212") else Color.TRANSPARENT
-            )
             syncUiToActiveTab()
         }
     }
@@ -4252,104 +4263,91 @@ class MainActivity : AppCompatActivity(), TabCallbacks, BrowserTabHost {
 
     // --- Adapters ---
 
-    private inner class SpeedDialAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+    private inner class SpeedDialAdapter : RecyclerView.Adapter<SpeedDialAdapter.DialVH>() {
         private var items: List<SpeedDialItem> = emptyList()
-        private var matrixEnabled: Boolean = false
+        private var style = HomeIconStyle()
+        private val separateAddButton get() = style.separateAddButton(items.size)
 
-        fun setMatrixTheme(enabled: Boolean) {
-            if (matrixEnabled != enabled) {
-                matrixEnabled = enabled
-                notifyDataSetChanged()
-            }
+        fun setStyle(value: HomeIconStyle) {
+            if (style == value) return
+            style = value
+            refresh()
         }
 
         fun submit(list: List<SpeedDialItem>) {
             items = list
+            refresh()
+        }
+
+        private fun refresh() {
+            binding.btnAddShortcut.visibility = if (separateAddButton) View.VISIBLE else View.GONE
             notifyDataSetChanged()
         }
 
-        inner class DialVH(val b: ItemSpeedDialBinding) : RecyclerView.ViewHolder(b.root)
-
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
-            return DialVH(ItemSpeedDialBinding.inflate(LayoutInflater.from(parent.context), parent, false))
+        inner class DialVH(val b: ItemSpeedDialBinding) : RecyclerView.ViewHolder(b.root) {
+            var iconLoad: kotlinx.coroutines.Job? = null
         }
 
-        override fun getItemCount(): Int = items.size + 1
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
+            DialVH(ItemSpeedDialBinding.inflate(LayoutInflater.from(parent.context), parent, false))
 
-        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
-            val b = (holder as DialVH).b
-            val titleColor = if (matrixEnabled) {
-                MatrixThemeManager.TEXT_PRIMARY
-            } else {
-                ContextCompat.getColor(this@MainActivity, R.color.neo_on_surface)
+        override fun getItemCount(): Int = if (separateAddButton) items.size else items.size + 1
+
+        override fun onViewRecycled(holder: DialVH) {
+            holder.iconLoad?.cancel()
+            holder.b.ivDialFavicon.setImageDrawable(null)
+        }
+
+        override fun onBindViewHolder(holder: DialVH, position: Int) {
+            val b = holder.b
+            val (matrix, round, tinted) = style
+            val item = items.getOrNull(position)
+            val density = resources.displayMetrics.density
+            val titleColor = if (matrix) MatrixThemeManager.TEXT_PRIMARY else getColor(R.color.neo_on_surface)
+            val fillColor = when {
+                matrix -> MatrixThemeManager.BG_PILL
+                round -> getColor(R.color.neo_surface_card)
+                else -> getColor(R.color.neo_surface_variant)
+            }
+            fun tile(color: Int, bordered: Boolean, radiusDp: Int = 16) = GradientDrawable().apply {
+                if (round) shape = GradientDrawable.OVAL else cornerRadius = radiusDp * density
+                setColor(color)
+                if (bordered) setStroke(density.toInt().coerceAtLeast(1), MatrixThemeManager.BORDER_CYAN)
+            }
+
+            holder.iconLoad?.cancel()
+            b.dialIcon.layoutParams = b.dialIcon.layoutParams.apply {
+                // Match constraints uses a square sized to the grid cell, capped at 64dp.
+                width = if (round) 0 else (48 * density).toInt()
+                height = width
             }
             b.tvDialTitle.setTextColor(titleColor)
-            if (matrixEnabled) {
-                b.ivDialFavicon.background = MatrixThemeManager.createHudCardDrawable(
-                    this@MainActivity,
-                    cornerDp = 16f,
-                    fillColor = MatrixThemeManager.BG_PILL,
-                    strokeColor = MatrixThemeManager.BORDER_CYAN
-                )
-            } else {
-                b.ivDialFavicon.background = ContextCompat.getDrawable(this@MainActivity, R.drawable.bg_pill)
-            }
+            b.tvDialTitle.text = item?.title ?: getString(R.string.home_add)
+            val pad = ((if (round) 11 else 9) * density).toInt()
+            b.ivDialFavicon.setPadding(pad, pad, pad, pad)
+            b.ivDialFavicon.setImageDrawable(null)
+            b.ivDialFavicon.colorFilter = if (tinted) MatrixThemeManager.siteIconFilter else null
+            b.ivDialFavicon.visibility = View.GONE
+            b.tvDialAdd.visibility = if (item == null) View.VISIBLE else View.GONE
 
-            if (position == items.size) {
-                b.ivDialFavicon.visibility = View.GONE
-                b.tvDialBadge.visibility = View.VISIBLE
-                b.tvDialBadge.text = "+"
-                if (matrixEnabled) {
-                    b.tvDialBadge.background = MatrixThemeManager.createHudCardDrawable(
-                        this@MainActivity,
-                        cornerDp = 16f,
-                        fillColor = MatrixThemeManager.BG_PILL,
-                        strokeColor = MatrixThemeManager.BORDER_CYAN
-                    )
-                    b.tvDialBadge.setTextColor(MatrixThemeManager.ACCENT_CYAN)
-                } else {
-                    b.tvDialBadge.background = GradientDrawable().apply {
-                        shape = GradientDrawable.RECTANGLE
-                        cornerRadius = 16 * resources.displayMetrics.density
-                        setColor(ContextCompat.getColor(this@MainActivity, R.color.neo_surface_variant))
-                    }
-                    b.tvDialBadge.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.neo_on_surface))
-                }
-                b.tvDialTitle.text = "添加"
+            if (item == null) {
+                b.tvDialAdd.background = tile(fillColor, matrix)
+                b.tvDialAdd.setTextColor(if (matrix) MatrixThemeManager.ACCENT_CYAN else titleColor)
                 b.root.setOnClickListener { promptAddSpeedDial() }
                 b.root.setOnLongClickListener(null)
+                b.root.isLongClickable = false
             } else {
-                val item = items[position]
-                b.tvDialTitle.text = item.title
-                val cachedFavicon = app.faviconManager.getCachedFavicon(item.url)
-                if (cachedFavicon != null) {
-                    b.ivDialFavicon.setImageBitmap(cachedFavicon)
+                holder.iconLoad = lifecycleScope.launch {
+                    val bitmap = app.faviconManager.fetchFavicon(item.url) ?: return@launch
+                    // White-on-transparent artwork still needs a backing on light tiles.
+                    val darkTile = Color.luminance(fillColor) > 0.7f && bitmap.hasAlpha() &&
+                        bitmap.config != Bitmap.Config.HARDWARE &&
+                        isWhiteGlyph(bitmap.width, bitmap.height, bitmap::getPixel)
+                    b.ivDialFavicon.background = tile(
+                        if (darkTile) 0xFF536174.toInt() else fillColor, matrix, if (matrix) 16 else 26
+                    )
+                    b.ivDialFavicon.setImageBitmap(bitmap)
                     b.ivDialFavicon.visibility = View.VISIBLE
-                    b.tvDialBadge.visibility = View.GONE
-                } else {
-                    b.ivDialFavicon.visibility = View.GONE
-                    b.tvDialBadge.visibility = View.VISIBLE
-                    b.tvDialBadge.text = item.badgeText
-                    b.tvDialBadge.setTextColor(Color.WHITE)
-                    val bgColor = try {
-                        Color.parseColor(item.colorHex)
-                    } catch (_: Exception) {
-                        Color.parseColor("#2563EB")
-                    }
-                    b.tvDialBadge.background = GradientDrawable().apply {
-                        shape = GradientDrawable.RECTANGLE
-                        cornerRadius = 16 * resources.displayMetrics.density
-                        setColor(bgColor)
-                    }
-                    b.root.tag = item.url
-                    lifecycleScope.launch {
-                        val fetched = app.faviconManager.fetchFavicon(item.url)
-                        if (fetched != null && b.root.tag == item.url) {
-                            b.ivDialFavicon.setImageBitmap(fetched)
-                            b.ivDialFavicon.visibility = View.VISIBLE
-                            b.tvDialBadge.visibility = View.GONE
-                        }
-                    }
                 }
                 b.root.setOnClickListener { loadInActiveTab(item.url) }
                 b.root.setOnLongClickListener {

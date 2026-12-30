@@ -308,6 +308,7 @@
 
                     <com.google.android.material.materialswitch.MaterialSwitch
                         android:id="@+id/swAdaptiveDark"
+                        android:saveEnabled="false"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content" />
                 </LinearLayout>
@@ -333,6 +334,7 @@
 
                     <com.google.android.material.materialswitch.MaterialSwitch
                         android:id="@+id/swDarkWeb"
+                        android:saveEnabled="false"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content" />
                 </LinearLayout>
@@ -441,6 +443,21 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content" />
                 </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="0.5dp"
+                    android:background="@color/neo_divider" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/swRoundSpeedDialIcons"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="54dp"
+                    android:text="@string/home_round_icons"
+                    android:textAllCaps="false"
+                    android:textSize="15sp"
+                    app:switchPadding="12dp" />
 
                 <View
                     android:layout_width="match_parent"
@@ -770,9 +787,40 @@
 
                     <com.google.android.material.materialswitch.MaterialSwitch
                         android:id="@+id/swMatrixTheme"
+                        android:saveEnabled="false"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content" />
                 </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="0.5dp"
+                    android:background="@color/neo_divider" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/swMatrixHomeIconTint"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="54dp"
+                    android:text="@string/matrix_home_icon_tint"
+                    android:textAllCaps="false"
+                    android:textSize="15sp"
+                    app:switchPadding="12dp" />
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="0.5dp"
+                    android:background="@color/neo_divider" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/swHomeRabbit"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="54dp"
+                    android:text="@string/home_rabbit"
+                    android:textAllCaps="false"
+                    android:textSize="15sp"
+                    app:switchPadding="12dp" />
 
                 <View
                     android:layout_width="match_parent"
